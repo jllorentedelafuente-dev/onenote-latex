@@ -15,6 +15,10 @@ dos dedos o con un doble toque. **Comparar** pone el PDF junto a tu página orig
 la otra lectura, escribir otra o confirmarla. El PDF se rehace en la siguiente sincronización; hasta entonces la página
 pone «Corrección pendiente». Tus correcciones enseñan al lector cómo escribes.
 
+**Juntar varias páginas en un PDF.** En la lista, pulsa **Seleccionar** y marca las páginas; puedes cambiar de sección sin perder
+lo marcado. Pulsa **Juntar en un PDF**, arrástralas para ordenarlas, ponle título y crea el PDF. Es una copia: si después
+corriges una página, créalo otra vez.
+
 **Sin conexión.** Se puede leer lo que ya hayas abierto en ese iPad.
 
 **Lo que borras en OneNote** pasa a **Eliminados** y no se borra solo.

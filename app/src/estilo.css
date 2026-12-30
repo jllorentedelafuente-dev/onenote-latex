@@ -167,7 +167,48 @@ details .seccion { width: calc(100% - 14px); }
 .buscador:focus-within { outline: 3px solid var(--tinta); }
 .buscador input { flex: 1; min-width: 0; height: 42px; border: 0; outline: 0; background: none; color: var(--texto); }
 .resultados { flex: 1; overflow: auto; padding: 0 12px calc(16px + env(safe-area-inset-bottom)); }
-.resultados header { padding: 4px 4px 8px; }
+.resultados header { padding: 4px 4px 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.resultados header .volver { flex-basis: 100%; }
+.fila[aria-pressed] { position: relative; padding-left: 46px; }
+.fila[aria-pressed="true"] { background: var(--elegido); }
+.marca-elegida {
+  position: absolute;
+  left: 10px;
+  top: 12px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--suave);
+  border-radius: 50%;
+}
+.marca-elegida .icono { display: block; width: 20px; height: 20px; stroke-width: 3; }
+[aria-pressed="true"] > .marca-elegida { background: var(--tinta); border-color: var(--tinta); color: var(--sobre-tinta); }
+.seleccion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--linea);
+}
+.conjunto { display: flex; flex-direction: column; gap: 10px; }
+.conjunto:not([open]) { display: none; }
+.conjunto header, .conjunto footer { margin: 0; }
+.conjunto footer { justify-content: space-between; }
+.conjunto footer .principal { flex: none; }
+.conjunto input {
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  background: var(--lista);
+}
+.orden { overflow: auto; min-height: 120px; }
+.orden li { display: flex; align-items: center; gap: 6px; min-height: 56px; background: var(--fondo); }
+.orden li + li { border-top: 1px solid var(--linea); }
+.orden li > div { flex: 1; min-width: 0; display: grid; }
+.orden strong { font-weight: 600; overflow-wrap: anywhere; }
+.orden .moviendo { background: var(--elegido); border-radius: var(--radio); }
+.asa { color: var(--suave); cursor: grab; touch-action: none; }
 .volver { display: none; }
 .fila { width: 100%; padding: 10px; display: grid; gap: 2px; text-align: left; }
 .fila strong { font-weight: 600; overflow-wrap: anywhere; }

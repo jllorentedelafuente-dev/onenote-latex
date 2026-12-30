@@ -32,6 +32,7 @@ const ICONOS: Record<string, string> = {
   menos: "M5 12h14",
   atras: "M15 5l-7 7 7 7",
   cerrar: "M6 6l12 12M18 6L6 18",
+  mover: "M5 9h14M5 15h14",
   bien: "M5 12.5l4.5 4.5L19 7.5",
   sincronizar: "M20 7v5h-5M4 17v-5h5M19 12a7.5 7.5 0 0 0-13-4M5 12a7.5 7.5 0 0 0 13 4",
   carpeta: "M3 6h6l2 2h10v11H3z",

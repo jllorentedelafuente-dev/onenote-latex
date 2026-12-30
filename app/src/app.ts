@@ -14,6 +14,7 @@ import {
   type Rama,
   type Recuadro,
 } from "./datos";
+import { crearConjunto, nombreDeArchivo } from "./conjunto";
 import { boton, botonIcono, h, icono } from "./dom";
 import { revision } from "./revision";
 import { Sesion } from "./sesion";
@@ -63,6 +64,7 @@ class Biblioteca {
   private pagina: Pagina | null = null;
   private modo: Modo = "pdf";
   private turno = 0;
+  private elegidas: Set<string> | null = null; // solo mientras se seleccionan páginas para juntarlas
   private reloj: number;
 
   private marco = h("div", { class: "marco" });
@@ -71,6 +73,7 @@ class Biblioteca {
   private documento = h("main", { class: "documento" });
   private avisosEn = h("div", { class: "avisos", role: "status" });
   private resultados = h("div", { class: "resultados" });
+  private seleccion = h("div", { class: "seleccion", hidden: true });
   private zoom = h("output", { class: "zoom" }, "100 %");
   private pdf = new Visor("PDF", (z) => (this.zoom.textContent = `${Math.round(z * 100)} %`));
   private original = new Visor("Original escrito a mano");
@@ -90,7 +93,7 @@ class Biblioteca {
       this.marco.classList.toggle("en-lista", Boolean(this.busqueda) || this.seccion !== null);
       this.pintarLista();
     });
-    this.lista.append(h("label", { class: "buscador" }, icono("buscar"), buscador), this.resultados);
+    this.lista.append(h("label", { class: "buscador" }, icono("buscar"), buscador), this.resultados, this.seleccion);
     const telon = h("div", { class: "telon", onclick: () => this.panel(false) });
     this.marco.append(h("div", { class: "panel" }, this.cuadernos, this.lista), telon, this.documento);
     raiz.replaceChildren(this.marco);
@@ -171,6 +174,7 @@ class Biblioteca {
     this.pintarAvisos();
     this.pintarCuadernos();
     this.pintarLista();
+    this.pintarSeleccion();
   }
 
   private pintarAvisos(): void {
@@ -291,15 +295,59 @@ class Biblioteca {
         {},
         h("button", { type: "button", class: "volver enlace", onclick: () => this.marco.classList.remove("en-lista") }, icono("atras"), "Cuadernos"),
         h("h2", {}, titulo),
+        this.paginas.some((p) => p.version) &&
+          boton(this.elegidas ? "Cancelar" : "Seleccionar", () => this.seleccionar(!this.elegidas), "enlace"),
       ),
+      ...[this.elegidas && this.elegirTodas(suyas.filter((p) => p.version))].filter((x) => x instanceof HTMLElement),
       suyas.length ? h("ul", {}, ...suyas.map((p) => this.fila(p, buscando || !this.seccion))) : h("p", { class: "vacio" }, vacio),
     );
   }
 
+  // --- juntar varias páginas en un PDF
+
+  private seleccionar(si: boolean): void {
+    this.elegidas = si ? new Set() : null;
+    this.pintarLista();
+    this.pintarSeleccion();
+  }
+
+  private elegirTodas(suyas: Pagina[]): HTMLElement | false {
+    if (!suyas.length) return false;
+    const todas = suyas.every((p) => this.elegidas!.has(p.id));
+    return boton(todas ? "Quitar todas" : "Elegir todas", () => {
+      for (const p of suyas) this.elegidas![todas ? "delete" : "add"](p.id);
+      this.pintarLista();
+      this.pintarSeleccion();
+    }, "enlace");
+  }
+
+  private pintarSeleccion(): void {
+    this.seleccion.hidden = !this.elegidas;
+    if (!this.elegidas) return;
+    const paginas = this.paginas.filter((p) => p.version && this.elegidas!.has(p.id));
+    const juntar = boton("Juntar en un PDF", () => this.juntar(paginas), "principal");
+    juntar.disabled = paginas.length < 2;
+    const cuantas = paginas.length === 1 ? "1 página" : `${paginas.length} páginas`;
+    this.seleccion.replaceChildren(h("span", { role: "status" }, paginas.length ? cuantas : "Elige dos o más"), juntar);
+  }
+
+  private juntar(paginas: Pagina[]): void {
+    crearConjunto({
+      paginas,
+      detalle: (p) => [p.ruta.at(-1), fecha(p)].filter(Boolean).join(" · "),
+      leer: (p) => this.archivo(p, "pagina.pdf"),
+      motivo: (e) => this.motivo(e),
+      entregar,
+      alQuitar: (p) => {
+        this.elegidas?.delete(p.id);
+        this.pintarLista();
+        this.pintarSeleccion();
+      },
+    });
+  }
+
   private fila(p: Pagina, conRuta: boolean): HTMLElement {
-    const fecha = p.creada
-      ? new Date(p.creada * 1000).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" })
-      : "";
+    const elegida = this.elegidas?.has(p.id);
     const pendiente = correccionPendiente(p, this.versiones);
     const estado = pendiente ? "Corrección pendiente" : situacion(p, this.estado);
     return h(
@@ -310,11 +358,19 @@ class Biblioteca {
         {
           type: "button",
           class: "fila",
-          "aria-current": p.id === this.pagina?.id ? "true" : undefined,
-          onclick: () => void this.abrir(p, "pdf"),
+          "aria-current": !this.elegidas && p.id === this.pagina?.id ? "true" : undefined,
+          "aria-pressed": this.elegidas ? String(elegida) : undefined,
+          disabled: Boolean(this.elegidas) && !p.version, // todavía no tiene PDF
+          onclick: () => {
+            if (!this.elegidas) return void this.abrir(p, "pdf");
+            this.elegidas[elegida ? "delete" : "add"](p.id);
+            this.pintarLista();
+            this.pintarSeleccion();
+          },
         },
+        this.elegidas && h("span", { class: "marca-elegida", "aria-hidden": "true" }, elegida && icono("bien")),
         h("strong", {}, p.titulo || "Sin título"),
-        h("small", {}, [fecha, conRuta && p.ruta.at(-1)].filter(Boolean).join(" · ")),
+        h("small", {}, [fecha(p), conRuta && p.ruta.at(-1)].filter(Boolean).join(" · ")),
         estado && h("span", { class: `etiqueta ${p.estado}` }, estado),
       ),
     );
@@ -450,7 +506,7 @@ class Biblioteca {
   }
 
   private async compartir(p: Pagina): Promise<void> {
-    const nombre = (p.titulo || "Apuntes").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().slice(0, 80) || "Apuntes";
+    const nombre = nombreDeArchivo(p.titulo);
     const estado = h("p", { role: "status" }, "Preparando…");
     const botones = h("div", { class: "opciones" });
     const ventana = h(
@@ -570,6 +626,11 @@ class Biblioteca {
     document.body.append(ventana);
     ventana.showModal();
   }
+}
+
+function fecha(p: Pagina): string {
+  if (!p.creada) return "";
+  return new Date(p.creada * 1000).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
 }
 
 async function entregar(archivo: File): Promise<void> {
