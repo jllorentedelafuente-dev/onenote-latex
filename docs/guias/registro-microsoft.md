@@ -19,6 +19,7 @@ que no sea el de la universidad (suele llamarse «Directorio predeterminado»). 
 3. **Supported account types**: **Personal accounts only** (solo cuentas personales).
 4. En **Redirect URI** elige **Single-page application (SPA)** y escribe exactamente, con la barra final:
    `https://TU_USUARIO.github.io/onenote-latex/`
+   **Cambia `TU_USUARIO` por tu nombre en GitHub**; si se queda tal cual, no podrás entrar.
 5. Pulsa **Register**.
 6. En **Authentication** añade otra plataforma, **Mobile and desktop applications**, con la dirección `http://localhost`.
 7. Copia el **Application (client) ID** de la portada del registro. No es secreto.
