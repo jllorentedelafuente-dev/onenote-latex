@@ -40,8 +40,15 @@ Sin hallazgos críticos ni altos, y sin vías de fuga conocidas abiertas.
 - El registro público no dice cuántas páginas hay ni cuántas se convierten.
 - Una prueba impide que un flujo publique archivos o resúmenes, o que otro que no sea la sincronización use secretos.
 
-## Pendiente de comprobar en GitHub
+## Comprobado al publicar (2026-12-30)
 
-- El aislamiento del contenedor: `sync/tests/test_aislamiento.py` solo se ejecuta allí.
-- Que un cambio propuesto por otra persona no alcanza los secretos (auditoría 2).
-- Verificación en dos pasos, rama protegida y detección de secretos, al publicar.
+- El aislamiento de LaTeX, ejecutado en GitHub: sin red ni credenciales, sin otros archivos de la máquina y con la
+  memoria, el disco y el tiempo limitados. LaTeX sí puede leer los archivos públicos de su propia imagen.
+- Detección de secretos y bloqueo al subirlos, activados. Nadie puede borrar ni reescribir la rama principal.
+- Propuestas de cambios, incidencias y wiki, cerradas. Solo se admiten acciones de GitHub fijadas por su huella.
+- El entorno con las credenciales solo se puede usar desde la rama principal. Aún no contiene ninguna.
+- El historial anterior no está en el repositorio público.
+
+## Pendiente
+
+- Auditoría 2: buscar señuelos en registros, cachés y resultados con el sistema en marcha.
