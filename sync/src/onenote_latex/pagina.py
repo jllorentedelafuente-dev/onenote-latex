@@ -1,0 +1,181 @@
+"""De la tinta de una página a sus secciones ya leídas, listas para componer el PDF."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+
+from . import correcciones, recuadros, renglones
+from .contenido import altura_letra, es_dibujo, separar_apartado, separar_nombre
+from .documento import Bloque, Elemento, Renglon
+from .hojas import Pieza
+from .lector_claude import FORMULA, Ejercicio, Leida
+from .recuadros import dentro
+from .tachones import limpiar
+from .tecleado import Imagen, Objeto
+from .tinta import Trazo, caja_de
+
+EN_DUDA = 0.8  # se compone, pero con la marca en el margen
+FUERA = "Fuera de recuadros"
+
+Lector = Callable[[Sequence[Ejercicio]], list[list[list[Leida]]]]
+
+
+def convertir(
+    trazos: Sequence[Trazo],
+    leer: Lector,
+    conocidas: Mapping[str, Bloque] | None = None,
+    objetos: Sequence[Objeto] = (),
+    corregidas: Mapping[str, Bloque] | None = None,
+) -> tuple[list[Bloque], dict[str, Bloque]]:
+    """Las secciones en orden, y las mismas por su huella para no volver a leerlas si no cambian.
+
+    `objetos` es lo tecleado y las imágenes: se copia en su sitio sin pasar por el lector.
+    `corregidas` son los recuadros revisados por el usuario: no se vuelven a leer.
+    """
+    conocidas, corregidas = conocidas or {}, corregidas or {}
+    visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos)
+    secciones = recuadros.separar(visibles, [o.punto for o in objetos])
+    nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
+    leidas = leer([trocear([visibles[i] for i in s.trazos]) for s in nuevas]) if nuevas else []
+    recien = {s.huella: _montar(filas) for s, filas in zip(nuevas, leidas, strict=True)}
+    todas = {**corregidas, **conocidas, **recien}
+    por_huella = {
+        s.huella: _recolocar(todas[s.huella], [visibles[i] for i in s.trazos]) for s in secciones if s.trazos
+    }
+    por_huella = correcciones.relacionar(por_huella, corregidas)
+    hay_recuadros = any(s.borde for s in secciones)
+    con_borde = {
+        o: k for o in objetos for k, s in enumerate(secciones) if s.borde and dentro(o.punto, s.caja)
+    }
+    if len(con_borde) < len(set(objetos)) and (not secciones or secciones[-1].borde):
+        secciones.append(recuadros.Seccion((), (0, 0, 0, 0)))
+    bloques = []
+    for i, s in enumerate(secciones):
+        bloque = por_huella.get(s.huella, Bloque(""))
+        if s.huella in corregidas:
+            bloque = _recolocar(corregidas[s.huella], [visibles[j] for j in s.trazos])
+        nombre = FUERA if hay_recuadros and not s.borde else bloque.nombre or f"Sección {i + 1}"
+        # lo que no está en ningún recuadro va en la última sección, la de lo escrito fuera
+        suyos = [o for o in objetos if con_borde.get(o, len(secciones) - 1) == i]
+        bloques.append(replace(bloque, nombre=nombre, renglones=_intercalar(bloque.renglones, suyos)))
+    return bloques, por_huella
+
+
+def _recolocar(bloque: Bloque, trazos: Sequence[Trazo]) -> Bloque:
+    """Si el recuadro se ha movido, lo guardado se lleva a donde está ahora."""
+    guardado = next((t for r in bloque.renglones for e in r.elementos for t in e.trazos), None)
+    if guardado is None or guardado in trazos:
+        return bloque
+    ahora = next((t for t in trazos if recuadros.forma([t]) == recuadros.forma([guardado])), None)
+    if ahora is None:
+        return bloque
+    dx, dy = (a - b for a, b in zip(ahora.caja[:2], guardado.caja[:2], strict=True))
+
+    def mover(e: Elemento) -> Elemento:
+        movidos = (replace(t, puntos=tuple((x + dx, y + dy) for x, y in t.puntos)) for t in e.trazos)
+        return replace(e, trazos=tuple(movidos))
+
+    filas = (replace(r, elementos=tuple(map(mover, r.elementos))) for r in bloque.renglones)
+    return replace(bloque, renglones=tuple(filas))
+
+
+def _dibujado_encima(trazos: Sequence[Trazo], objetos: Sequence[Objeto]) -> tuple[list[Trazo], list[Objeto]]:
+    """La tinta que cae entera dentro de una imagen se queda dibujada sobre ella: leerla la separaría."""
+    quedan = list(trazos)
+    salida = []
+    for o in objetos:
+        partes = []
+        for p in o.partes:
+            if isinstance(p, Imagen) and p.caja:
+                encima = [t for t in quedan if dentro(t.caja[:2], p.caja) and dentro(t.caja[2:], p.caja)]
+                quedan = [t for t in quedan if t not in encima]
+                p = replace(p, trazos=tuple(encima))
+            partes.append(p)
+        salida.append(replace(o, partes=tuple(partes)))
+    return quedan, salida
+
+
+def _intercalar(renglones: Sequence[Renglon], objetos: Sequence[Objeto]) -> tuple[Renglon, ...]:
+    """Cada cosa tecleada, delante del primer renglón escrito que queda por debajo de ella."""
+    salida = list(renglones)
+    for o in sorted(objetos, key=lambda o: (o.y, o.x), reverse=True):
+        k = next((k for k, r in enumerate(salida) if _altura(r) > o.y), len(salida))
+        # una letra de apartado que se quedó sola va con lo que la sigue
+        while 0 < k < len(salida) and _altura(salida[k - 1]) == _SIN_ALTURA and not salida[k - 1].tecleado:
+            k -= 1
+        salida.insert(k, Renglon((), tecleado=o.partes))
+    return tuple(salida)
+
+
+_SIN_ALTURA = -float("inf")
+
+
+def _altura(r: Renglon) -> float:
+    trazos = [t for e in r.elementos for t in e.trazos]
+    if not trazos:
+        return _SIN_ALTURA
+    _, y0, _, y1 = caja_de(trazos)
+    return (y0 + y1) / 2
+
+
+def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
+    """Los trozos de un ejercicio, por renglones. Cada raya que tacha va con lo que tacha."""
+    limpieza = limpiar([t.puntos for t in trazos])
+    quedan = [i for i in range(len(trazos)) if i not in limpieza.quitar]
+    if not quedan:  # todo se ha tomado por tachado: mejor enseñarlo tal cual
+        limpieza, quedan = limpiar([]), list(range(len(trazos)))
+    altura = altura_letra([trazos[i] for i in quedan])
+    filas = []
+    puestas: set[int] = set()
+    for renglon in renglones.separar([trazos[i] for i in quedan]):
+        fila = []
+        for suyos in (p for e in renglon for p in _apartar_dibujo(trazos, [quedan[i] for i in e], altura)):
+            rayas = {r for r, t in limpieza.rayas.items() if suyos & set(t)} - puestas
+            puestas |= rayas
+            orden = sorted(suyos | rayas)
+            tachan = frozenset(k for k, i in enumerate(orden) if i in rayas)
+            fila.append(Pieza(tuple(trazos[i] for i in orden), tachan))
+        filas.append(fila)
+    return filas
+
+
+def _apartar_dibujo(trazos: Sequence[Trazo], suyos: Sequence[int], altura: float) -> list[set[int]]:
+    """Si hay un dibujo, lo que tiene a cada lado va en su propio trozo. Claude vuelve a unir lo que toque."""
+    grandes = [trazos[i] for i in suyos if es_dibujo([trazos[i]], altura)]
+    if not grandes:
+        return [set(suyos)]
+    x0, _, x1, _ = caja_de(grandes)
+    partes: list[set[int]] = [set(), set(), set()]
+    for i in suyos:
+        x = trazos[i].centro[0]
+        partes[0 if x < x0 else 2 if x > x1 else 1].add(i)
+    return [p for p in partes if p]
+
+
+def _montar(filas: Sequence[Sequence[Leida]]) -> Bloque:
+    nombre = ""
+    salida = []
+    for k, fila in enumerate(filas):
+        elementos: list[Elemento] = []
+        apartado = ""
+        for j, leida in enumerate(fila):
+            if leida.texto is None:
+                elementos.append(Elemento(FORMULA, confianza=0.0, trazos=leida.trazos))
+                continue
+            texto = leida.texto.texto
+            if j == k == 0:
+                nombre, texto = separar_nombre(texto)
+                if nombre and not texto:
+                    continue
+            if not elementos and not apartado:
+                apartado, texto = separar_apartado(texto)
+                if apartado and not texto:
+                    continue
+            confianza = 1.0 if leida.segura else EN_DUDA
+            elementos.append(
+                Elemento(leida.texto.tipo, texto, confianza, leida.trazos, leida.otra, leida.color)
+            )
+        if elementos or apartado:
+            salida.append(Renglon(tuple(elementos), apartado))
+    return Bloque(nombre, tuple(salida))

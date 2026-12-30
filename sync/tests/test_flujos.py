@@ -1,0 +1,32 @@
+"""Lo que un flujo de GitHub no puede hacer, porque lo que deja a la vista es público."""
+
+import re
+from pathlib import Path
+
+FLUJOS = {
+    f.name: f.read_text(encoding="utf-8")
+    for f in (Path(__file__).resolve().parents[2] / ".github/workflows").iterdir()
+}
+
+
+def test_ninguno_publica_archivos_ni_resumenes():
+    for texto in FLUJOS.values():
+        for prohibido in ("upload-artifact", "GITHUB_STEP_SUMMARY", "pull_request_target", "set -x", "tee "):
+            assert prohibido not in texto
+
+
+def test_solo_la_sincronizacion_ve_secretos_y_nunca_con_cambios_ajenos():
+    assert [n for n, t in FLUJOS.items() if "secrets." in t] == ["sincronizar.yml"]
+    eventos = FLUJOS["sincronizar.yml"].split("permissions:")[0]
+    assert "pull_request" not in eventos and "push" not in eventos
+
+
+def test_la_cache_solo_guarda_programas():
+    rutas = [r for t in FLUJOS.values() for r in re.findall(r"^\s+path: (.*)$", t, re.M)]
+    assert rutas == ["~/programas"]
+
+
+def test_acciones_fijadas_por_su_huella():
+    for texto in FLUJOS.values():
+        for accion in re.findall(r"uses: (\S+)", texto):
+            assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", accion)

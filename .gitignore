@@ -1,0 +1,44 @@
+# --- Privado: nunca debe llegar a git (ver scripts/comprobar_privacidad.py) ---
+/privado/
+/openspec/
+/.claude/
+*.pdf
+*.one
+*.onepkg
+*.inkml
+*.isf
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.heic
+
+# Credenciales
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*token*.json
+*credencial*.json
+*cache*.bin
+
+# --- Generado ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+coverage/
+/modelos/
+*.gguf
+*.onnx
+*.safetensors

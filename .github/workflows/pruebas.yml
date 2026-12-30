@@ -1,0 +1,84 @@
+# Sin secretos y solo con datos inventados: puede ejecutarse con cambios propuestos por cualquiera.
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sincronizacion:
+    name: Sincronización
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias, comprobando sus huellas
+        run: |
+          python -m pip install --quiet --require-hashes -r sync/requirements.lock
+          python -m pip install --quiet --no-deps --no-build-isolation -e sync
+      - name: Descargar LaTeX, fijado por su huella
+        run: docker pull --quiet "$(python -c 'from onenote_latex.documento import IMAGEN; print(IMAGEN)')"
+      - name: Herramientas para mirar los PDF
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends poppler-utils
+      - name: Estilo
+        working-directory: sync
+        run: ruff format --check . ../scripts && ruff check . ../scripts
+      - name: Pruebas
+        working-directory: sync
+        run: python -m pytest -q -p no:cacheprovider
+
+  app:
+    name: App
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  seguridad:
+    name: Privacidad y flujos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Nada privado en ningún momento del historial
+        run: python scripts/comprobar_privacidad.py --historial
+      - name: Analizar los flujos
+        run: |
+          python -m pip install --quiet --require-hashes -r scripts/requisitos-flujos.txt
+          zizmor --offline --persona auditor .github

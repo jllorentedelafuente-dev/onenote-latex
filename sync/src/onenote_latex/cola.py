@@ -1,0 +1,339 @@
+"""Decide qué páginas revisar, cuáles leer y cuándo publicarlas.
+
+La fecha que da OneNote no cambia al añadir tinta, así que los cambios se detectan por su contenido.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime
+from typing import Protocol
+
+from . import correcciones, documento, tecleado, tinta
+from .almacen import Almacen
+from .claude import ErrorClaude, LimiteAlcanzado, UsoExtraActivo
+from .graph import ContenidoPagina, ErrorGraph, Respuesta
+from .pagina import Lector, convertir
+from .registro import Mensaje, anotar, codigo
+from .tecleado import Objeto
+from .tinta import Trazo, caja_de
+from .transcripcion import guardar, recuperar
+
+HORA, DIA = 3600, 86400
+RECIENTES = 20  # se revisan en todas las comprobaciones
+POR_TURNO = 40  # del resto, las que más tiempo llevan sin revisar
+REPOSO = HORA  # una página recién creada puede estar a medio escribir
+INTENTOS = 3  # después, un intento al día para no gastar la suscripción en la misma página
+DURACION = 20 * 60  # pasado este tiempo no se empieza otra página
+
+ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
+ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
+
+
+class OneNote(Protocol):
+    def secciones(self) -> Iterator[dict]: ...
+    def grupos(self) -> Iterator[dict]: ...
+    def paginas(self, id_seccion: str) -> Iterator[dict]: ...
+    def contenido(self, id_pagina: str) -> tuple[Respuesta, ContenidoPagina]: ...
+    def recurso(self, url: str) -> bytes: ...
+
+
+@dataclass
+class Ficha:
+    """Lo que se recuerda de cada página entre comprobaciones."""
+
+    titulo: str = ""
+    ruta: list[str] = field(default_factory=list)
+    seccion: str = ""
+    creada: float = 0.0
+    cambio: float = 0.0  # última vez que se vio distinta
+    revisada: float = 0.0
+    vista: str = ""  # huella de lo último descargado
+    hecha: str = ""  # huella de lo publicado
+    correcciones: str = ""  # versión de las correcciones que ya están en lo publicado
+    estado: str = ESPERANDO
+    dudas: int = 0
+    error: int = 0
+    intentos: int = 0
+    ultimo_intento: float = 0.0
+    eliminada: bool = False
+
+    @property
+    def reciente(self) -> float:
+        return max(self.cambio, self.creada)
+
+
+@dataclass
+class Estado:
+    paginas: dict[str, Ficha] = field(default_factory=dict)
+    ultima: float = 0.0
+    espera_hasta: float = 0.0
+    aviso: str = ""
+    secciones_omitidas: int = 0
+    caducan: dict[str, float] = field(default_factory=dict)  # cuándo caduca cada autorización
+
+    @classmethod
+    def de(cls, datos: bytes | None) -> Estado:
+        if datos is None:
+            return cls()
+        d = json.loads(datos)
+        conocidos = {f.name for f in fields(Ficha)}
+        fichas = {
+            i: Ficha(**{k: v for k, v in f.items() if k in conocidos}) for i, f in d.pop("paginas").items()
+        }
+        return cls(fichas, **{f.name: d[f.name] for f in fields(cls) if f.name in d})
+
+
+def identificador(id_pagina: str) -> str:
+    return hashlib.sha256(id_pagina.encode()).hexdigest()[:16]
+
+
+def _segundos(fecha: str | None) -> float:
+    return datetime.fromisoformat(fecha).timestamp() if fecha else 0.0
+
+
+def _huella(titulo: str, trazos: list[Trazo], objetos: tuple[Objeto, ...]) -> str:
+    # el título sale en el PDF: si cambia hay que rehacerlo, aunque no se vuelva a leer nada
+    tinta_ = [(t.color, t.puntos) for t in trazos]
+    datos = json.dumps([titulo, tinta_, tecleado.resumen(objetos)], separators=(",", ":"))
+    return hashlib.sha256(datos.encode()).hexdigest()[:16]
+
+
+def _version(huella: str, correcciones_: str) -> str:
+    """Corregir una página también da una versión nueva, para no pisar la que se está viendo."""
+    return f"{huella}-{hashlib.sha256(correcciones_.encode()).hexdigest()[:8]}" if correcciones_ else huella
+
+
+def _tinta(version: str) -> str:
+    return version.partition("-")[0]
+
+
+def original(trazos: list[Trazo]) -> bytes:
+    """La página tal como se escribió, para compararla con el resultado."""
+    x0, y0, x1, y1 = caja_de(trazos)
+    lineas = "".join(
+        f'<polyline stroke="{t.color}" stroke-width="{t.grosor:g}" points="'
+        + " ".join(f"{x:.0f},{y:.0f}" for x, y in (t.puntos if len(t.puntos) > 1 else t.puntos * 2))
+        + '"/>'
+        for t in trazos
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - 200:.0f} {y0 - 200:.0f} '
+        f'{x1 - x0 + 400:.0f} {y1 - y0 + 400:.0f}" fill="none" stroke-linecap="round" '
+        f'stroke-linejoin="round">{lineas}</svg>'
+    ).encode()
+
+
+class Sincronizacion:
+    def __init__(
+        self,
+        onenote: OneNote,
+        almacen: Almacen,
+        lector: Lector,
+        reloj: Callable[[], float],
+        limite: int | None = None,
+    ):
+        self._onenote = onenote
+        self._almacen = almacen
+        self._lector = lector
+        self._reloj = reloj
+        self._limite = limite  # páginas por comprobación, para las primeras pruebas con la cuenta real
+        self.estado = Estado.de(almacen.leer("estado.json"))
+        self._ids: dict[str, str] = {}  # identificador propio -> el de OneNote, que no se guarda
+        self._corregidas: dict[str, str] = {}  # versión de las correcciones de cada página
+
+    def ejecutar(self) -> None:
+        anotar(Mensaje.INICIO)
+        inicio = self._reloj()
+        e = self.estado
+        e.aviso = ""
+        self._listar()
+        versiones = self._almacen.versiones("correcciones")
+        self._corregidas = {nombre.removesuffix(".json"): v for nombre, v in versiones.items()}
+        if e.secciones_omitidas:
+            anotar(Mensaje.SECCIONES_OMITIDAS)
+        fallo = False
+        convertidas = fallos_seguidos = 0
+        for i in self._turno():
+            if self._reloj() - inicio >= DURACION or convertidas == self._limite or fallos_seguidos == 2:
+                break
+            try:
+                trazos, objetos = self._revisar(i)
+                if trazos and self._toca_leer(e.paginas[i]):
+                    self._convertir(i, trazos, objetos)
+                    convertidas += 1
+                fallos_seguidos = 0
+            except LimiteAlcanzado as limite:
+                e.espera_hasta, e.aviso = limite.renueva, "limite"
+                anotar(Mensaje.ESPERA)
+            except UsoExtraActivo:
+                e.aviso = "uso_extra"
+                anotar(Mensaje.USO_EXTRA)
+                break
+            except Exception as error:
+                if isinstance(error, ErrorGraph) and error.estado == 401:
+                    raise
+                fallo = True
+                fallos_seguidos += isinstance(error, ErrorClaude)
+                self._anotar_fallo(e.paginas[i], error)
+                self._guardar_estado()  # para no perder la cuenta de intentos si se interrumpe
+        e.ultima = self._reloj()
+        self._publicar_indice()
+        self._guardar_estado()
+        if fallo:
+            anotar(Mensaje.FALLIDAS)
+        anotar(Mensaje.FIN)
+
+    def _listar(self) -> None:
+        """Pone al día qué páginas existen. Lo que no se ha podido listar no se da por eliminado."""
+        secciones = list(self._onenote.secciones())
+        padres = {g["id"]: g for g in self._onenote.grupos()}
+        sin_abrir, vistas = set(), set()
+        for s in secciones:
+            try:
+                paginas = list(self._onenote.paginas(s["id"]))
+            except ErrorGraph as error:
+                if error.estado == 401:
+                    raise
+                sin_abrir.add(identificador(s["id"]))
+                continue
+            for p in paginas:
+                i = identificador(p["id"])
+                vistas.add(i)
+                self._ids[i] = p["id"]
+                f = self.estado.paginas.setdefault(i, Ficha())
+                f.titulo, f.ruta = p.get("title") or "", _ruta(s, padres)
+                f.seccion, f.creada = identificador(s["id"]), _segundos(p.get("createdDateTime"))
+                f.eliminada = False
+        self.estado.secciones_omitidas = len(sin_abrir)
+        for i, f in self.estado.paginas.items():
+            f.eliminada = f.eliminada or (i not in vistas and f.seccion not in sin_abrir)
+
+    def _turno(self) -> list[str]:
+        """Las pendientes, corregidas y recientes siempre; del resto, las que llevan más sin revisar."""
+        fichas = self.estado.paginas
+        orden = sorted(self._ids, key=lambda i: -fichas[i].reciente)
+        siempre = [
+            i
+            for k, i in enumerate(orden)
+            if k < RECIENTES
+            or fichas[i].estado == ESPERANDO
+            or fichas[i].correcciones != self._corregidas.get(i, "")
+        ]
+        resto = sorted(set(orden) - set(siempre), key=lambda i: fichas[i].revisada)[:POR_TURNO]
+        return sorted([*siempre, *resto], key=lambda i: -fichas[i].reciente)
+
+    def _revisar(self, i: str) -> tuple[list[Trazo], tuple[Objeto, ...]]:
+        """Descarga la página y anota si ha cambiado. Devuelve su tinta, si toca leerla, y lo tecleado."""
+        f, ahora = self.estado.paginas[i], self._reloj()
+        _, contenido = self._onenote.contenido(self._ids[i])
+        trazos = [t for t in tinta.leer(contenido.inkml) if t.visible] if contenido.inkml else []
+        objetos = tecleado.leer(contenido.html)
+        huella = _huella(f.titulo, trazos, objetos)
+        version = _version(huella, self._corregidas.get(i, ""))
+        conocida, igual, misma_tinta = bool(f.vista), f.vista == version, _tinta(f.vista) == huella
+        f.revisada, f.vista = ahora, version
+        if not igual:
+            f.intentos = f.error = 0
+            if conocida and not misma_tinta:
+                f.cambio = ahora
+        if not trazos:
+            # si la tinta se ha borrado, el PDF anterior se conserva
+            f.estado = HECHA if f.hecha else OMITIDA
+            return [], ()
+        if version == f.hecha:
+            f.estado = HECHA
+            return [], ()
+        if f.estado != ERROR or not igual:
+            f.estado = ESPERANDO
+        # si acaba de cambiar o de crearse puede faltar tinta: se lee cuando siga igual la próxima vez
+        en_marcha = (conocida and not misma_tinta) or (not conocida and ahora - f.creada < REPOSO)
+        return ([], ()) if en_marcha else (trazos, objetos)
+
+    def _toca_leer(self, f: Ficha) -> bool:
+        ahora = self._reloj()
+        solo_corregida = _tinta(f.hecha) == _tinta(f.vista)  # no hay nada que leer
+        if ahora < self.estado.espera_hasta and not solo_corregida:
+            self.estado.aviso = "limite"
+            return False
+        return f.intentos < INTENTOS or ahora - f.ultimo_intento >= DIA
+
+    def _convertir(self, i: str, trazos: list[Trazo], objetos: tuple[Objeto, ...]) -> None:
+        f = self.estado.paginas[i]
+        anterior, carpeta = f.hecha, f"paginas/{i}/{f.vista}"
+        conocidas = (
+            recuperar(self._almacen.leer(f"paginas/{i}/{anterior}/transcripcion.json")) if anterior else {}
+        )
+        conocidas |= recuperar(self._almacen.leer(f"{carpeta}/transcripcion.json"))
+        corregidas = correcciones.recuperar(
+            self._almacen.leer(f"correcciones/{i}.json") if i in self._corregidas else None
+        )
+        con_imagenes, imagenes = tecleado.preparar(objetos, self._onenote.recurso)
+        bloques, secciones = convertir(trazos, self._lector, conocidas, con_imagenes, corregidas)
+        # antes que el PDF: si algo falla después, lo leído no se vuelve a pagar
+        self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones))
+        bloques = documento.sustituir_rotas(bloques)
+        fecha = f"{datetime.fromtimestamp(f.creada):%d/%m/%Y}" if f.creada else ""
+        tex = documento.generar(f.titulo, fecha, bloques)
+        pdf = documento.compilar(tex, imagenes)
+        if pdf is None:
+            raise RuntimeError("No se ha podido generar el PDF")
+        self._almacen.escribir(f"{carpeta}/pagina.tex", tex.encode())
+        for nombre, datos in imagenes.items():  # el .tex las necesita para volver a compilarse
+            self._almacen.escribir(f"{carpeta}/{nombre}", datos)
+        self._almacen.escribir(f"{carpeta}/pagina.pdf", pdf)
+        self._almacen.escribir(f"{carpeta}/original.svg", original(trazos))
+        f.correcciones = self._corregidas.get(i, "")
+        f.hecha, f.estado, f.error, f.intentos = f.vista, HECHA, 0, 0
+        f.dudas = sum(documento.dudoso(e) for b in bloques for r in b.renglones for e in r.elementos)
+        f.dudas += sum(bool(b.anterior) for b in bloques)  # corregidos que han cambiado: hay que revisarlos
+        self._publicar_indice()  # hasta aquí la app sigue viendo la versión anterior
+        self._guardar_estado()
+        if anterior:
+            self._almacen.borrar(f"paginas/{i}/{anterior}")
+
+    def _anotar_fallo(self, f: Ficha, error: Exception) -> None:
+        f.error, f.ultimo_intento = codigo(error), self._reloj()
+        f.intentos = min(f.intentos + 1, INTENTOS)
+        f.estado = ERROR if f.intentos >= INTENTOS else ESPERANDO
+
+    def _publicar_indice(self) -> None:
+        paginas = [
+            {
+                "id": i,
+                "titulo": f.titulo,
+                "ruta": [ELIMINADOS, *f.ruta] if f.eliminada else f.ruta,
+                "creada": f.creada,
+                "cambio": f.cambio,
+                "version": f.hecha,
+                "correcciones": f.correcciones,
+                "estado": f.estado,
+                "dudas": f.dudas,
+                "eliminada": f.eliminada,
+            }
+            for i, f in self.estado.paginas.items()
+            if f.hecha or not f.eliminada
+        ]
+        self._almacen.escribir("indice.json", _json({"paginas": paginas}))
+
+    def _guardar_estado(self) -> None:
+        self._almacen.escribir("estado.json", _json(asdict(self.estado)))
+
+
+def _json(datos: dict) -> bytes:
+    return json.dumps(datos, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _ruta(seccion: dict, grupos: dict[str, dict]) -> list[str]:
+    """Cuaderno, grupos de fuera adentro y sección."""
+    ruta = [seccion.get("displayName") or ""]
+    padre = seccion.get("parentSectionGroup")
+    vistos: set[str] = set()
+    while padre and padre["id"] not in vistos:
+        vistos.add(padre["id"])
+        ruta.insert(0, padre.get("displayName") or "")
+        padre = grupos.get(padre["id"], {}).get("parentSectionGroup")
+    return [(seccion.get("parentNotebook") or {}).get("displayName") or "", *ruta]
