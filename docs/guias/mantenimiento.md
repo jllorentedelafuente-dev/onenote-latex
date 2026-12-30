@@ -6,12 +6,12 @@
 
 1. Abre <https://github.com/TU_USUARIO/onenote-latex/actions>, elige **Sincronizar** a la izquierda y pulsa
    **Enable workflow** si aparece. GitHub apaga las tareas programadas tras 60 días sin cambios en el código.
-2. Si estaba activa, abre la última ejecución. El código del final dice qué pasa:
+2. Si estaba activa, abre la última ejecución. El mensaje o el código del final dice qué pasa:
 
-   | Código | Qué significa | Qué hacer |
+   | Mensaje o código | Qué significa | Qué hacer |
    |---|---|---|
-   | 10 | Límite de Claude al 80 % | Nada: sigue solo cuando se renueva |
-   | 11 | El uso extra de pago no consta como desactivado | Desactivarlo en claude.ai |
+   | «En espera» | Límite de Claude al 80 % | Nada: sigue solo cuando se renueva |
+   | «Detenido: el uso extra…» | El uso extra de pago no consta como desactivado | Desactivarlo en claude.ai |
    | 12 | Claude no responde, o su credencial ha caducado | [Renovar la de Claude](credenciales.md) |
    | 30, 31 | Fallo de Microsoft o de la conexión | Esperar; si dura un día, avisar |
    | 32, 33 | Microsoft ya no acepta la credencial | [Volver a autorizar](registro-microsoft.md) |
@@ -32,6 +32,11 @@ En una ventana de PowerShell, después de `cd "C:\Claude code\Latex"`:
 
 En la app, abajo a la izquierda: **Sincronización** › **Volver a la manera de leer anterior**. Se aplica en la siguiente
 ejecución, y lo descartado no se vuelve a proponer.
+
+## Si pierdes el acceso a Claude
+
+Las páginas esperan y no se pierde nada: los PDF que ya tienes siguen en OneDrive. Hay un lector propio de reserva, pero
+hoy solo funciona en el PC de desarrollo y no está conectado a la sincronización. Conectarlo es un trabajo aparte.
 
 ## Conservar el registro de Microsoft
 
