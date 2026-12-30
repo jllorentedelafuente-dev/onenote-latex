@@ -215,8 +215,8 @@ def test_los_renglones_seguidos_llenan_el_ancho():
 def test_una_expresion_no_se_parte_si_cabe_en_una_linea(tmp_path):
     def lineas(*textos):
         (tmp_path / "p.pdf").write_bytes(compilar(generar("t", "", [Bloque("P", tuple(renglones(*textos)))])))
-        subprocess.run(["pdftotext", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
-        texto = (tmp_path / "p.txt").read_text("latin-1")
+        subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
+        texto = (tmp_path / "p.txt").read_text("utf-8")
         return [linea.split() for linea in texto.splitlines() if "=" in linea]
 
     cadena = "=".join(["a+b+c+d"] * 4)
@@ -237,8 +237,10 @@ def test_las_lineas_normales_van_mas_juntas_que_las_altas(tmp_path):
         fila = "+".join([texto] * 8)
         bloque = Bloque("P", tuple(renglones(*[fila] * 60)))
         (tmp_path / "p.pdf").write_bytes(compilar(generar("t", "", [bloque])))
-        subprocess.run(["pdftotext", "-l", "1", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
-        return (tmp_path / "p.txt").read_text("latin-1").count("+") / fila.count("+")
+        subprocess.run(
+            ["pdftotext", "-enc", "UTF-8", "-l", "1", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True
+        )
+        return (tmp_path / "p.txt").read_text("utf-8").count("+") / fila.count("+")
 
     normales, altas = lineas("a+b"), lineas(r"\frac{a}{b}+b")
     assert normales >= 36  # con la separación de las altas eran 32
@@ -250,8 +252,8 @@ def test_el_texto_pasa_de_linea_por_palabras_y_su_formula_no_se_parte(tmp_path):
     frases = [texto("palabra " * n + "$a+b+c+d=e+f+g+h$ sinvergüenza", 0, 4000) for n in range(6, 13)]
     for frase in frases:
         (tmp_path / "p.pdf").write_bytes(compilar(generar("t", "", [Bloque("P", (frase, frase))])))
-        subprocess.run(["pdftotext", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
-        lineas = (tmp_path / "p.txt").read_text("latin-1").splitlines()
+        subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
+        lineas = (tmp_path / "p.txt").read_text("utf-8").splitlines()
         cuerpo = [linea for linea in lineas if "palabra" in linea or "=" in linea or "sinv" in linea]
         assert all(linea.count("+") % 6 == 0 for linea in cuerpo)
         assert "".join(cuerpo).count("sinvergüenza") == 2  # sin guiones
@@ -272,8 +274,8 @@ def test_la_duda_va_al_margen_de_su_linea(tmp_path):
     filas = renglones("a", *["x=y"] * 40)
     filas[25] = Renglon((Elemento("formula", "z", 0.5, TINTA),))
     (tmp_path / "p.pdf").write_bytes(compilar(generar("t", "", [Bloque("P1", tuple(filas))])))
-    subprocess.run(["pdftotext", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
-    lineas = (tmp_path / "p.txt").read_text("latin-1").splitlines()
+    subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", "p.pdf", "p.txt"], cwd=tmp_path, check=True)
+    lineas = (tmp_path / "p.txt").read_text("utf-8").splitlines()
     marcada = [linea for linea in lineas if "?" in linea]
     assert len(marcada) == 1 and marcada[0].lstrip().startswith("?") and "z" in marcada[0]
     assert "x" in marcada[0].split("z")[0]  # la duda no estaba al principio de la línea
