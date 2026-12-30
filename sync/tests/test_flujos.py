@@ -37,3 +37,11 @@ def test_el_ensayo_repite_los_pasos_de_la_sincronizacion():
     """Si no, la auditoría comprobaría otra cosa."""
     pasos = FLUJOS["sincronizar.yml"].split("    steps:\n")[1].split("      - name: Convertir")[0]
     assert pasos in FLUJOS["ensayo.yml"]
+
+
+def test_nombres_que_github_admite():
+    """No deja crear secretos que empiecen por GITHUB_, y sin él no se guardaría la renovación."""
+    nombres = set(re.findall(r"secrets\.(\w+)", FLUJOS["sincronizar.yml"]))
+    assert nombres == {"MICROSOFT_CREDENCIAL", "CLAUDE_CREDENCIAL", "RENOVACION_CREDENCIAL"}
+    guia = (Path(__file__).resolve().parents[2] / "docs/guias/credenciales.md").read_text(encoding="utf-8")
+    assert all(guia.count(n) >= 1 for n in nombres)

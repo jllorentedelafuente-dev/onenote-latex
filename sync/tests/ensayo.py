@@ -130,10 +130,11 @@ def _formas() -> list[bytes]:
     return [SENUELO.encode(), SENUELO.encode("utf-16-le"), SENUELO.encode().hex().encode(), *b64]
 
 
-def archivos_con_senuelos(carpetas: Sequence[Path]) -> int:
+def archivos_con_senuelos(carpetas: Sequence[Path], menos: Path | None = None) -> int:
     formas, malos = _formas(), 0
     for carpeta in carpetas:
-        for raiz, _, nombres in os.walk(carpeta):
+        for raiz, dentro, nombres in os.walk(carpeta):
+            dentro[:] = [x for x in dentro if Path(raiz, x) != menos]  # el OneDrive inventado
             for nombre in nombres:
                 archivo = Path(raiz, nombre)
                 try:
@@ -142,7 +143,9 @@ def archivos_con_senuelos(carpetas: Sequence[Path]) -> int:
                     datos = archivo.read_bytes()
                 except OSError:
                     continue
-                malos += any(f in datos or f in nombre.encode() for f in formas)
+                if any(f in datos or f in nombre.encode() for f in formas):
+                    malos += 1
+                    print("Señuelo en", str(archivo).replace(SENUELO, "…"))
     return malos
 
 
@@ -169,8 +172,8 @@ def auditar(carpetas: Sequence[Path]) -> int:
         pruebas = {
             "nada privado en pantalla": limpia,
             "nada privado en archivos temporales": archivos_con_senuelos([temporal]) == 0,
-            "nada privado en las demás carpetas": archivos_con_senuelos(carpetas) == 0,
-            "los señuelos sí llegan a OneDrive": archivos_con_senuelos([onedrive]) > 3,
+            "nada privado en las demás carpetas": archivos_con_senuelos(carpetas, Path(d)) == 0,
+            "los señuelos sí llegan a OneDrive": SENUELO in json.dumps(indice),
             "el lector solo recibe tinta y su credencial": resumen.get("lector_solo_ve_lo_suyo") is True,
             "ninguna conexión a otros servidores": resumen.get("servidores_ajenos") == 0,
             "las páginas buenas se convierten": {"Dos columnas", "Frases"} <= set(pdf),

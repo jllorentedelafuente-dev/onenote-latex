@@ -47,7 +47,7 @@ jobs:
         env:
           MICROSOFT_CREDENCIAL: ${{ secrets.MICROSOFT_CREDENCIAL }}
           CLAUDE_CREDENCIAL: ${{ secrets.CLAUDE_CREDENCIAL }}
-          GITHUB_CREDENCIAL: ${{ secrets.GITHUB_CREDENCIAL }}
+          GITHUB_CREDENCIAL: ${{ secrets.RENOVACION_CREDENCIAL }}
           MICROSOFT_APLICACION: ${{ vars.MICROSOFT_APLICACION }}
           CLAUDE_CADUCA: ${{ vars.CLAUDE_CADUCA }}
           LIMITE_PAGINAS: ${{ vars.LIMITE_PAGINAS || '5' }}

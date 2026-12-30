@@ -28,7 +28,7 @@ Dura 90 días y cada semana se guarda una nueva. Si la app avisa de que caduca, 
 2. Caducidad: un año. **Repository access**: **Only select repositories** › `onenote-latex`.
 3. **Permissions** › **Repository permissions** › **Environments**: **Read and write**. Ningún otro.
 4. **Generate token**, cópialo y guárdalo con
-   `gh secret set GITHUB_CREDENCIAL --env sincronizacion`.
+   `gh secret set RENOVACION_CREDENCIAL --env sincronizacion`.
 
 Si caduca, la sincronización sigue, pero la de Microsoft deja de renovarse y la app avisa 14 días antes.
 
@@ -43,7 +43,7 @@ pero **solo el paso 2 lo anula** si alguien lo hubiera copiado.
    gh variable delete SINCRONIZAR
    gh secret delete MICROSOFT_CREDENCIAL --env sincronizacion
    gh secret delete CLAUDE_CREDENCIAL --env sincronizacion
-   gh secret delete GITHUB_CREDENCIAL --env sincronizacion
+   gh secret delete RENOVACION_CREDENCIAL --env sincronizacion
    ```
 
 2. Anular en el origen:
