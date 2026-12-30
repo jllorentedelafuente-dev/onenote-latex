@@ -61,7 +61,7 @@ def recuperar(datos: bytes | None) -> dict[str, Bloque]:
 def bloque(b: dict) -> Bloque:
     return Bloque(
         b["nombre"],
-        tuple(Renglon(tuple(_elemento(e) for e in r["elementos"]), r["apartado"]) for r in b["renglones"]),
+        tuple(Renglon(tuple(elemento(e) for e in r["elementos"]), r["apartado"]) for r in b["renglones"]),
         b.get("anterior", ""),
     )
 
@@ -73,7 +73,7 @@ def _color(valor: str) -> str:
     return valor
 
 
-def _elemento(e: dict) -> Elemento:
+def elemento(e: dict) -> Elemento:
     if e["tipo"] not in TIPOS:
         raise ValueError("Tipo no admitido")
     trazos = tuple(

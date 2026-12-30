@@ -8,12 +8,12 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-from . import lector_claude
 from .almacen import OneDrive
 from .autorizacion import APLICACION, ENTORNO, RENOVAR, SECRETO, Credencial, GitHub, renovar
 from .claude import Claude
 from .cola import Sincronizacion
 from .graph import ClienteGraph
+from .mejora import Mejora
 from .registro import Mensaje, anotar, protegido
 
 
@@ -37,12 +37,16 @@ def sincronizar(reloj: Callable[[], float] = time.time) -> None:
     # la ruta que da scripts/instalar_claude.py, con la huella ya comprobada
     claude = Claude([os.environ["CLAUDE_PROGRAMA"]], de_claude)
     limite = int(os.environ.get("LIMITE_PAGINAS") or 0)  # 0: sin límite
+    almacen = OneDrive(cliente)
+    mejora = Mejora(almacen, claude)
     s = Sincronizacion(
         cliente,
-        OneDrive(cliente),
-        lambda ejercicios: lector_claude.leer(ejercicios, claude),
+        almacen,
+        mejora.leer,
         reloj,
         limite or None,
+        mejora,
+        lambda: claude.uso.gastado if claude.uso else {},
     )
     s.estado.caducan = {"microsoft": guardada.caduca}
     if fecha := os.environ.get("CLAUDE_CADUCA"):  # la apunta el usuario al crearla: no es secreta

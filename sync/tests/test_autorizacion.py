@@ -2,6 +2,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -116,6 +117,15 @@ def test_el_secreto_solo_viaja_por_la_entrada(tmp_path, monkeypatch, capfd):
     assert d["entrada"] == NUEVA
     assert d["entorno"]["GH_TOKEN"] == "permiso-github" and "CLAUDE_CREDENCIAL" not in d["entorno"]
     assert "".join(capfd.readouterr()) == ""
+    # una variable no es secreta y también la usa la app, que no tiene acceso al entorno
+    assert GitHub("yo/repo", "ent", "p", [*GH, str(visto), "0"]).guardar("N", "v", "variable")
+    assert json.loads(visto.read_text(encoding="utf-8"))["orden"] == [
+        "variable",
+        "set",
+        "N",
+        "--repo",
+        "yo/repo",
+    ]
     assert not GitHub("yo/repo", "ent", "p", [*GH, str(visto), "1"]).guardar("NOMBRE", NUEVA)
     assert not GitHub("yo/repo", "ent", "p", ["no-existe-este-programa"]).guardar("NOMBRE", NUEVA)
 
@@ -146,6 +156,7 @@ def github(monkeypatch):
     Github.guardados = []
     monkeypatch.setattr(arranque, "GitHub", Secreto)
     monkeypatch.setattr(arranque, "Sincronizacion", Sincronizacion)
+    monkeypatch.setattr(arranque, "Mejora", lambda *_: SimpleNamespace(leer=None))
     monkeypatch.setattr(autorizacion.requests, "Session", lambda: Microsoft(Github.respuesta))
 
     def poner(dias):

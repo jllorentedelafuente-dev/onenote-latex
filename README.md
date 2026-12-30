@@ -4,6 +4,10 @@ Convierte cada página manuscrita de OneNote en un PDF con LaTeX. En desarrollo.
 
 Este repositorio contiene solo código. Los apuntes y las credenciales nunca se guardan aquí.
 
+Guías: [uso](docs/guias/uso.md),
+[mantenimiento](docs/guias/mantenimiento.md), [credenciales](docs/guias/credenciales.md) y
+[registro en Microsoft](docs/guias/registro-microsoft.md).
+
 ## Preparar el entorno (Windows)
 
 ```powershell

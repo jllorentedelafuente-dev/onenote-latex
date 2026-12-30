@@ -23,10 +23,17 @@ def test_solo_la_sincronizacion_ve_secretos_y_nunca_con_cambios_ajenos():
 
 def test_la_cache_solo_guarda_programas():
     rutas = [r for t in FLUJOS.values() for r in re.findall(r"^\s+path: (.*)$", t, re.M)]
-    assert rutas == ["~/programas"]
+    # la app publicada es la otra: solo código y la muestra inventada
+    assert set(rutas) == {"~/programas", "app/dist"}
 
 
 def test_acciones_fijadas_por_su_huella():
     for texto in FLUJOS.values():
         for accion in re.findall(r"uses: (\S+)", texto):
             assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", accion)
+
+
+def test_el_ensayo_repite_los_pasos_de_la_sincronizacion():
+    """Si no, la auditoría comprobaría otra cosa."""
+    pasos = FLUJOS["sincronizar.yml"].split("    steps:\n")[1].split("      - name: Convertir")[0]
+    assert pasos in FLUJOS["ensayo.yml"]

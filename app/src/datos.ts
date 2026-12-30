@@ -1,0 +1,147 @@
+/** Los archivos que deja la sincronización en OneDrive y lo que la app calcula con ellos. */
+import { normalizar } from "./texto";
+
+export type Situacion = "pendiente" | "hecha" | "omitida" | "error";
+
+export interface Pagina {
+  id: string;
+  titulo: string;
+  ruta: string[];
+  creada: number;
+  cambio: number;
+  version: string;
+  correcciones: string;
+  estado: Situacion;
+  dudas: number;
+  eliminada: boolean;
+}
+
+export interface Estado {
+  paginas: Record<string, { error?: number }>;
+  ultima: number;
+  espera_hasta: number;
+  aviso: string;
+  limite?: string;
+  uso?: Record<string, number>;
+  lector?: { ejemplos?: number; cambio?: number; anterior?: boolean; orden?: string };
+  secciones_omitidas: number;
+  caducan: Record<string, number>;
+}
+
+export interface Trazo {
+  puntos: [number, number][];
+  color: string;
+  grosor: number;
+}
+
+export type Tipo = "formula" | "frase" | "dibujo";
+
+export interface Elemento {
+  tipo: Tipo;
+  texto: string;
+  confianza: number;
+  otra: string;
+  color: string;
+  revisado?: boolean;
+  antes?: string;
+  trazos: Trazo[];
+}
+
+export interface Recuadro {
+  nombre: string;
+  anterior?: string;
+  fecha?: string;
+  renglones: { apartado: string; elementos: Elemento[] }[];
+}
+
+export interface Correcciones {
+  formato: 1;
+  recuadros: Record<string, Recuadro>;
+}
+
+export const ELIMINADOS = "Eliminados";
+const alfabeto = new Intl.Collator("es", { numeric: true });
+
+export interface Rama {
+  nombre: string;
+  ruta: string[];
+  ramas: Rama[];
+  paginas: Pagina[];
+}
+
+/** Cuadernos, grupos y secciones, con «Eliminados» siempre al final. */
+export function arbol(paginas: Pagina[]): Rama {
+  const raiz: Rama = { nombre: "", ruta: [], ramas: [], paginas: [] };
+  for (const p of paginas) {
+    let rama = raiz;
+    for (const nombre of p.ruta) {
+      let hija = rama.ramas.find((r) => r.nombre === nombre);
+      if (!hija) {
+        hija = { nombre, ruta: [...rama.ruta, nombre], ramas: [], paginas: [] };
+        rama.ramas.push(hija);
+      }
+      rama = hija;
+    }
+    rama.paginas.push(p);
+  }
+  const ordenar = (r: Rama, esRaiz: boolean) => {
+    r.ramas.sort((a, b) => {
+      const fin = esRaiz ? Number(a.nombre === ELIMINADOS) - Number(b.nombre === ELIMINADOS) : 0;
+      return fin || alfabeto.compare(a.nombre, b.nombre);
+    });
+    r.paginas.sort((a, b) => b.creada - a.creada);
+    r.ramas.forEach((hija) => ordenar(hija, false));
+  };
+  ordenar(raiz, true);
+  return raiz;
+}
+
+export function buscar(paginas: Pagina[], texto: string): Pagina[] {
+  const palabras = normalizar(texto).split(/\s+/).filter(Boolean);
+  return paginas
+    .filter((p) => {
+      const titulo = normalizar(p.titulo);
+      return palabras.every((x) => titulo.includes(x));
+    })
+    .sort((a, b) => b.creada - a.creada);
+}
+
+/** `versiones` dice cuál es la última corrección guardada de cada página. */
+export function correccionPendiente(p: Pagina, versiones: Record<string, string>): boolean {
+  const guardada = versiones[p.id];
+  return guardada !== undefined && guardada !== p.correcciones && !p.eliminada;
+}
+
+const MOTIVOS: Record<number, string> = {
+  12: "Claude no ha respondido",
+  20: "la tinta no se puede leer",
+  30: "OneNote no la entrega",
+  31: "ha fallado la conexión con Microsoft",
+};
+
+export function situacion(p: Pagina, estado: Estado | null): string {
+  if (p.estado === "omitida") return "Sin tinta";
+  if (p.estado === "pendiente") return p.version ? "Actualización pendiente" : "Pendiente";
+  if (p.estado === "error") {
+    const codigo = estado?.paginas[p.id]?.error ?? 0;
+    return `Error: ${MOTIVOS[codigo] ?? `código ${codigo}`}. Se reintenta cada día`;
+  }
+  return p.dudas ? (p.dudas === 1 ? "1 duda" : `${p.dudas} dudas`) : "";
+}
+
+export function esCorrecciones(x: unknown): x is Correcciones {
+  const c = x as Correcciones | null;
+  return !!c && c.formato === 1 && typeof c.recuadros === "object" && c.recuadros !== null;
+}
+
+/** El recuadro tal como quedará: lo corregido manda sobre lo leído. */
+export function vigente(huella: string, leido: Recuadro, c: Correcciones): Recuadro {
+  return c.recuadros[huella] ?? leido;
+}
+
+export function corregir(e: Elemento, tipo: Tipo, texto: string): Elemento {
+  const nuevo: Elemento = { ...e, tipo, texto, confianza: 1, otra: "", revisado: true };
+  // lo que se leyó mal dice qué símbolos conviene enseñar al lector
+  if (texto !== e.texto && e.texto) nuevo.antes = e.antes ?? e.texto;
+  return nuevo;
+}

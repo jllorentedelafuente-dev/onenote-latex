@@ -1,0 +1,22 @@
+# Usar la app en el iPad
+
+Dirección: <https://TU_USUARIO.github.io/onenote-latex/>
+
+**Instalarla.** Ábrela en Safari, pulsa **Compartir** › **Añadir a pantalla de inicio**. Desde ese icono se abre a pantalla
+completa.
+
+**Entrar.** Pulsa **Entrar con Microsoft**. La contraseña se escribe en la página de Microsoft. Por seguridad, Microsoft
+puede volver a pedirlo cada día; suele bastar con un toque.
+
+**Leer.** Elige cuaderno, sección y página. En vertical, la navegación está en el botón de arriba a la izquierda. Amplía con
+dos dedos o con un doble toque. **Comparar** pone el PDF junto a tu página original.
+
+**Corregir.** Es opcional. **Revisar** enseña tu tinta junto a lo leído, con las dudas marcadas. Toca una expresión para usar
+la otra lectura, escribir otra o confirmarla. El PDF se rehace en la siguiente sincronización; hasta entonces la página
+pone «Corrección pendiente». Tus correcciones enseñan al lector cómo escribes.
+
+**Sin conexión.** Se puede leer lo que ya hayas abierto en ese iPad.
+
+**Lo que borras en OneNote** pasa a **Eliminados** y no se borra solo.
+
+¿Un aviso? Mira [mantenimiento.md](mantenimiento.md). ¿Algo sospechoso? [credenciales.md](credenciales.md).

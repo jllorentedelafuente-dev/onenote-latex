@@ -55,6 +55,12 @@ Notación:
 - Lo cruzado por una raya roja está tachado: \cancel{lo tachado}. La raya roja no es un símbolo.
 - Lo escrito en verde va dentro de \textcolor{green}{...}. Si no hay nada verde, no uses colores.
 - En fórmulas, solo caracteres ASCII y órdenes de amsmath. Sin \left, \right, \big ni espacios como \quad."""
+_MUESTRA = """Las primeras imágenes ({}) son una muestra de esta misma letra, ya transcrita. Úsala solo para
+reconocer cómo hace cada símbolo: no la transcribas ni copies de ella lo que no esté en los recuadros pedidos.
+número|tipo|lo que pone
+{}
+
+"""
 _BORDES = re.compile(r"^(?:\s|\\[ ,;:])+|\s+$")
 _COLOR = re.compile(r"\\textcolor\s*\{\s*([^{}]*?)\s*\}")
 _LINEA = re.compile(r"\s*(\d{1,4})\s*\|\s*(\d+(?:\s*,\s*\d+)*)\s*\|\s*([ftd])\s*\|(.*)")
@@ -130,27 +136,41 @@ class _Pagina:
 
 
 def leer(
-    ejercicios: Sequence[Ejercicio], claude: Preguntable, formas: Sequence[Forma] = FORMAS
+    ejercicios: Sequence[Ejercicio],
+    claude: Preguntable,
+    formas: Sequence[Forma] = FORMAS,
+    instrucciones: str = INSTRUCCIONES,
+    muestra: tuple[Sequence[bytes], str] = ((), ""),
 ) -> list[list[list[Leida]]]:
-    """De cada ejercicio, sus renglones; de cada renglón, sus expresiones."""
+    """De cada ejercicio, sus renglones; de cada renglón, sus expresiones.
+
+    `muestra` son hojas con letra del usuario ya transcrita, y lo que pone en ellas.
+    """
     pagina = _Pagina(ejercicios)
     if not pagina.piezas:
         return [[] for _ in ejercicios]
     with ThreadPoolExecutor(len(formas)) as grupo:
-        primera, segunda = grupo.map(lambda f: _lectura(pagina, claude, f), formas)
+        primera, segunda = grupo.map(lambda f: _lectura(pagina, claude, f, instrucciones, muestra), formas)
     return _comparar(pagina, primera, segunda)
 
 
-def _lectura(pagina: _Pagina, claude: Preguntable, forma: Forma) -> list[_Linea]:
+def _lectura(
+    pagina: _Pagina,
+    claude: Preguntable,
+    forma: Forma,
+    instrucciones: str,
+    muestra: tuple[Sequence[bytes], str],
+) -> list[_Linea]:
+    ejemplo = _MUESTRA.format(len(muestra[0]), muestra[1]) if muestra[0] else ""
     lineas: list[_Linea] = []
     faltan = set(pagina.piezas)
     for _ in range(2):  # lo que falte o no valga se vuelve a pedir una sola vez
         if not faltan:
             break
         respuesta = claude.preguntar(
-            INSTRUCCIONES,
-            pagina.hojas(faltan, forma.presentacion),
-            f"Transcribe los recuadros {', '.join(map(str, sorted(faltan)))}.",
+            instrucciones,
+            [*muestra[0], *pagina.hojas(faltan, forma.presentacion)],
+            f"{ejemplo}Transcribe los recuadros {', '.join(map(str, sorted(faltan)))}.",
             forma.modelo,
         )
         nuevas = entender(respuesta, faltan, pagina)

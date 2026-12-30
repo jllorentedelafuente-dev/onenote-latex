@@ -16,6 +16,7 @@ from . import correcciones, documento, tecleado, tinta
 from .almacen import Almacen
 from .claude import ErrorClaude, LimiteAlcanzado, UsoExtraActivo
 from .graph import ContenidoPagina, ErrorGraph, Respuesta
+from .mejora import Mejora
 from .pagina import Lector, convertir
 from .registro import Mensaje, anotar, codigo
 from .tecleado import Objeto
@@ -72,6 +73,9 @@ class Estado:
     ultima: float = 0.0
     espera_hasta: float = 0.0
     aviso: str = ""
+    limite: str = ""  # cuál se ha alcanzado
+    uso: dict[str, float] = field(default_factory=dict)  # parte gastada de cada límite
+    lector: dict = field(default_factory=dict)  # lo que ha aprendido de las correcciones
     secciones_omitidas: int = 0
     caducan: dict[str, float] = field(default_factory=dict)  # cuándo caduca cada autorización
 
@@ -135,12 +139,15 @@ class Sincronizacion:
         lector: Lector,
         reloj: Callable[[], float],
         limite: int | None = None,
+        mejora: Mejora | None = None,
+        uso: Callable[[], dict[str, float]] = dict,
     ):
         self._onenote = onenote
         self._almacen = almacen
         self._lector = lector
         self._reloj = reloj
         self._limite = limite  # páginas por comprobación, para las primeras pruebas con la cuenta real
+        self._mejora, self._uso = mejora, uso
         self.estado = Estado.de(almacen.leer("estado.json"))
         self._ids: dict[str, str] = {}  # identificador propio -> el de OneNote, que no se guarda
         self._corregidas: dict[str, str] = {}  # versión de las correcciones de cada página
@@ -153,6 +160,8 @@ class Sincronizacion:
         self._listar()
         versiones = self._almacen.versiones("correcciones")
         self._corregidas = {nombre.removesuffix(".json"): v for nombre, v in versiones.items()}
+        if self._mejora:
+            self._mejora.atender(inicio)
         if e.secciones_omitidas:
             anotar(Mensaje.SECCIONES_OMITIDAS)
         fallo = False
@@ -167,8 +176,7 @@ class Sincronizacion:
                     convertidas += 1
                 fallos_seguidos = 0
             except LimiteAlcanzado as limite:
-                e.espera_hasta, e.aviso = limite.renueva, "limite"
-                anotar(Mensaje.ESPERA)
+                self._esperar(limite)
             except UsoExtraActivo:
                 e.aviso = "uso_extra"
                 anotar(Mensaje.USO_EXTRA)
@@ -180,12 +188,41 @@ class Sincronizacion:
                 fallos_seguidos += isinstance(error, ErrorClaude)
                 self._anotar_fallo(e.paginas[i], error)
                 self._guardar_estado()  # para no perder la cuenta de intentos si se interrumpe
+        if self._mejora:
+            fallo |= self._aprender(self._mejora, inicio, fallo)
+        e.uso = self._uso() or e.uso
         e.ultima = self._reloj()
         self._publicar_indice()
         self._guardar_estado()
         if fallo:
             anotar(Mensaje.FALLIDAS)
         anotar(Mensaje.FIN)
+
+    def _esperar(self, limite: LimiteAlcanzado) -> None:
+        self.estado.espera_hasta, self.estado.aviso = limite.renueva, "limite"
+        self.estado.limite = limite.limite
+        anotar(Mensaje.ESPERA)
+
+    def _aprender(self, mejora: Mejora, inicio: float, fallo: bool) -> bool:
+        """Con las páginas al día, prueba lo aprendido de las correcciones. Devuelve si ha fallado."""
+        e, ahora = self.estado, self._reloj()
+        pendientes = any(f.estado == ESPERANDO and not f.eliminada for f in e.paginas.values())
+        try:
+            hay_tiempo = ahora - inicio < DURACION / 2 and ahora >= e.espera_hasta
+            if not (fallo or e.aviso or pendientes) and hay_tiempo:
+                mejora.comparar(self._corregidas, ahora)
+        except LimiteAlcanzado as limite:
+            self._esperar(limite)
+        except UsoExtraActivo:
+            e.aviso = "uso_extra"
+            anotar(Mensaje.USO_EXTRA)
+        except Exception as error:
+            if isinstance(error, ErrorGraph) and error.estado == 401:
+                raise
+            return True
+        finally:
+            e.lector = mejora.resumen()
+        return False
 
     def _listar(self) -> None:
         """Pone al día qué páginas existen. Lo que no se ha podido listar no se da por eliminado."""

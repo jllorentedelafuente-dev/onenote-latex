@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -127,9 +128,12 @@ class GitHub:
 
     def guardar(self, nombre: str, valor: str, que: str = "secret") -> bool:
         # el valor va por la entrada: en la orden lo vería cualquier otro programa
-        return self._ejecutar(
-            [que, "set", nombre, "--repo", self._repositorio, "--env", self._entorno], valor
-        )
+        donde = ["--env", self._entorno] if que == "secret" else []  # la app también lee las variables
+        return self._ejecutar([que, "set", nombre, "--repo", self._repositorio, *donde], valor)
+
+    def publicar_app(self) -> bool:
+        """La vuelve a construir, para que lleve el identificador recién guardado."""
+        return self._ejecutar(["workflow", "run", "app.yml", "--repo", self._repositorio])
 
     def _ejecutar(self, orden: Sequence[str], entrada: str = "") -> bool:
         nombres = _ENTORNO if self._permiso else (*_ENTORNO, *_SESION)
@@ -138,15 +142,18 @@ class GitHub:
         if self._permiso:
             entorno["GH_TOKEN"] = self._permiso
         try:
-            r = subprocess.run(
-                [*self._programa, *orden],
-                input=entrada,
-                capture_output=True,
-                encoding="utf-8",
-                env=entorno,
-                timeout=60,
-                check=False,
-            )
+            # `gh` deja un archivo suyo donde se le llama si no encuentra la carpeta del usuario
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as vacia:
+                r = subprocess.run(
+                    [*self._programa, *orden],
+                    input=entrada,
+                    capture_output=True,
+                    encoding="utf-8",
+                    env=entorno,
+                    cwd=vacia,
+                    timeout=60,
+                    check=False,
+                )
         except (OSError, subprocess.SubprocessError):
             return False
         return r.returncode == 0

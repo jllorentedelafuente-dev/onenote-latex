@@ -174,6 +174,8 @@ def main(argumentos: list[str]) -> int:
         print("GitHub no ha guardado la credencial, y aquí tampoco queda. Repítelo.")
         return 1
     print("Hecho. La credencial está cifrada en GitHub y no queda copia en este PC.")
+    if not github.publicar_app():
+        print("Falta volver a publicar la app: en GitHub, «Actions», «Publicar la app», «Run workflow».")
     return 0
 
 

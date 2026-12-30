@@ -95,8 +95,8 @@ class Pagina:
     def inkml(self) -> bytes:
         return inkml(self._trazos)
 
-    def lector(self, ejercicios: Sequence[Ejercicio]) -> list[list[list[Leida]]]:
-        """Contesta como Claude, con lo que se sabe escrito, y el lector de verdad monta el resultado.
+    def respuesta(self, ejercicios: Sequence[Ejercicio]) -> str:
+        """Lo que contestaría Claude, con lo que se sabe escrito.
 
         Una expresión a la que le falta o le sobra tinta se da por ilegible: así se ve si el corte falla.
         """
@@ -122,7 +122,11 @@ class Pagina:
                     entera = entera and bool(tachados & e.trazos) == e.tachada
                     tipo = {FORMULA: "f", FRASE: "t", DIBUJO: "d"}[e.tipo] if entera else "x"
                     lineas.append(f"{renglon}|{','.join(map(str, suyos_))}|{tipo}|{e.texto}")
-        respuesta = "\n".join(lineas)
+        return "\n".join(lineas)
+
+    def lector(self, ejercicios: Sequence[Ejercicio]) -> list[list[list[Leida]]]:
+        """El lector de verdad monta el resultado."""
+        respuesta = self.respuesta(ejercicios)
 
         class Claude:
             def preguntar(self, *_) -> str:

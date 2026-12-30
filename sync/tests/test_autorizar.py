@@ -37,6 +37,12 @@ class PC:
         monkeypatch.setattr(autorizacion.requests, "Session", lambda: self.microsoft)
         monkeypatch.setattr(autorizar.webbrowser, "open", self.abrir)
         monkeypatch.setattr(autorizar, "GitHub", self.github)
+        self.publicada = 0
+        monkeypatch.setattr(GitHub, "publicar_app", self.publicar)
+
+    def publicar(self, _=None):
+        self.publicada += 1
+        return True
 
     def github(self, repositorio, entorno):
         self.gh = GitHub(repositorio, entorno, None, [*GH, str(self.raiz / "gh.json"), self.codigo_gh])
@@ -73,6 +79,7 @@ def test_guarda_la_credencial_en_github(pc):
     gh = json.loads((pc.raiz / "gh.json").read_text(encoding="utf-8"))
     assert gh["orden"][:3] == ["secret", "set", "MICROSOFT_CREDENCIAL"]
     assert Credencial.de(gh["entrada"]).valor == CREDENCIAL
+    assert pc.publicada == 1
     [(url, p)] = pc.preguntas
     assert url.startswith("https://login.microsoftonline.com/consumers/")
     assert (p["response_mode"], p["code_challenge_method"]) == ("form_post", "S256")
