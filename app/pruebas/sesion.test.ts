@@ -84,3 +84,12 @@ test("OneDrive: el permiso solo viaja a Graph, y varias descargas lo renuevan un
   for (const l of llamadas) expect(l.con.includes("permiso")).toBe(l.url.startsWith("https://graph.microsoft.com/"));
   await expect(almacen.leer("../otra")).rejects.toThrow("Ruta");
 });
+
+test("un fallo dice dónde ha sido, sin nombres ni direcciones", async () => {
+  localStorage.setItem("apuntes.credencial", "larga");
+  const nube = new OneDrive(new Sesion("app-1"));
+  red.mockResolvedValueOnce(permiso()).mockResolvedValueOnce(json({ error: { code: "accessDenied", message: "privado" } }, 403));
+  await expect(nube.leer("indice.json")).rejects.toMatchObject({ donde: "graph 403 accessDenied" });
+  red.mockResolvedValueOnce(json({ id: "1" }));
+  await expect(nube.leer("indice.json")).rejects.toMatchObject({ donde: "sin dirección" });
+});

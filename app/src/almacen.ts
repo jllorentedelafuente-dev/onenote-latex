@@ -10,7 +10,17 @@ export interface Almacen {
 
 export class SinConexion extends Error {}
 export class SesionCaducada extends Error {}
-export class FalloDeMicrosoft extends Error {}
+export class FalloDeMicrosoft extends Error {
+  /** `donde` se enseña en el aviso: dice qué ha fallado, sin nombres ni direcciones. */
+  constructor(readonly donde: string) {
+    super();
+  }
+}
+
+let bloqueado = "";
+globalThis.document?.addEventListener("securitypolicyviolation", (e) => {
+  if (e.effectiveDirective === "connect-src") bloqueado = URL.canParse(e.blockedURI) ? new URL(e.blockedURI).hostname : "otro";
+});
 
 const RAIZ = "https://graph.microsoft.com/v1.0/me/drive/special/approot:/";
 const RUTA = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*(?:\/[a-z0-9]+(?:[-_.][a-z0-9]+)*)*$/;
@@ -24,6 +34,8 @@ export async function pedir(url: string, opciones?: RequestInit): Promise<Respon
   try {
     return await fetch(url, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", ...opciones });
   } catch {
+    await new Promise((listo) => setTimeout(listo)); // el aviso del bloqueo llega después
+    if (bloqueado) throw new FalloDeMicrosoft(`bloqueado ${bloqueado}`);
     throw new SinConexion();
   }
 }
@@ -43,32 +55,34 @@ export class OneDrive implements Almacen {
         await new Promise((listo) => setTimeout(listo, segundos * 1000));
         continue;
       }
-      throw new FalloDeMicrosoft();
+      const codigo = await r.json().then((d) => String(d?.error?.code ?? ""), () => "");
+      throw new FalloDeMicrosoft(`graph ${r.status} ${codigo.replace(/[^\w.]/g, "").slice(0, 40)}`.trim());
     }
   }
 
   async leer(ruta: string): Promise<Uint8Array | null> {
     // un navegador no puede seguir la redirección de /content: se pide la dirección y se descarga sin permiso
-    const r = await this.graph(`${RAIZ}${comprobar(ruta)}?$select=id,@microsoft.graph.downloadUrl`);
+    // sin $select: con él, algunas cuentas personales no devuelven la dirección
+    const r = await this.graph(`${RAIZ}${comprobar(ruta)}`);
     if (r.status === 404) return null;
     const datos = (await r.json()) as Record<string, unknown>;
     const direccion = datos["@microsoft.graph.downloadUrl"] ?? datos["@content.downloadUrl"];
-    if (typeof direccion !== "string" || !direccion.startsWith("https://")) throw new FalloDeMicrosoft();
+    if (typeof direccion !== "string" || !direccion.startsWith("https://")) throw new FalloDeMicrosoft("sin dirección");
     const archivo = await pedir(direccion);
-    if (!archivo.ok) throw new FalloDeMicrosoft();
+    if (!archivo.ok) throw new FalloDeMicrosoft(`descarga ${archivo.status}`);
     return new Uint8Array(await archivo.arrayBuffer());
   }
 
   async escribir(ruta: string, texto: string): Promise<void> {
     const r = await this.graph(`${RAIZ}${comprobar(ruta)}:/content`, { method: "PUT", body: texto });
-    if (!r.ok) throw new FalloDeMicrosoft();
+    if (!r.ok) throw new FalloDeMicrosoft(`guardar ${r.status}`);
   }
 
   async versiones(carpeta: string): Promise<Record<string, string>> {
     const salida: Record<string, string> = {};
     let url: string | undefined = `${RAIZ}${comprobar(carpeta)}:/children?$select=name,cTag&$top=200`;
     while (url) {
-      if (!url.startsWith("https://graph.microsoft.com/")) throw new FalloDeMicrosoft();
+      if (!url.startsWith("https://graph.microsoft.com/")) throw new FalloDeMicrosoft("lista");
       const r = await this.graph(url);
       if (r.status === 404) return {};
       const datos = (await r.json()) as { value: { name: string; cTag?: string }[]; "@odata.nextLink"?: string };

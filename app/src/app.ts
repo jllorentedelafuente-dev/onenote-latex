@@ -58,6 +58,7 @@ class Biblioteca {
   private estado: Estado | null = null;
   private versiones: Record<string, string> = {};
   private problema: "" | "sin-conexion" | "caducada" | "fallo" = "";
+  private donde = "";
   private cargado = false;
   private seccion: string[] | null = null;
   private busqueda = "";
@@ -148,6 +149,7 @@ class Biblioteca {
       if (estado) void this.copias?.guardar("estado.json", estado);
     } catch (e) {
       this.problema = e instanceof SinConexion ? "sin-conexion" : e instanceof SesionCaducada ? "caducada" : "fallo";
+      this.donde = e instanceof FalloDeMicrosoft ? e.donde : e instanceof Error ? `app ${e.name}` : "";
       if (!this.cargado && this.copias) {
         this.recibir(await this.copias.leer("indice.json"), await this.copias.leer("estado.json"));
       }
@@ -196,7 +198,7 @@ class Biblioteca {
       );
     } else if (this.problema === "fallo") {
       salida.push(
-        caja("Microsoft no responde", "Se volverá a intentar en unos minutos.",
+        caja("Microsoft no responde", `Se volverá a intentar en unos minutos. Código: ${this.donde}.`,
           boton("Reintentar", () => void this.cargar(), "enlace")),
       );
     }
@@ -430,7 +432,7 @@ class Biblioteca {
   private motivo(e: unknown): string {
     if (e instanceof SinConexion) return "No hay conexión y esta página no se había abierto antes en este iPad.";
     if (e instanceof SesionCaducada) return "Vuelve a entrar con Microsoft para abrir esta página.";
-    if (e instanceof FalloDeMicrosoft) return "Microsoft no ha entregado el archivo.";
+    if (e instanceof FalloDeMicrosoft) return `Microsoft no ha entregado el archivo. Código: ${e.donde}.`;
     return e instanceof Error && e.message ? e.message : "No se ha podido abrir.";
   }
 

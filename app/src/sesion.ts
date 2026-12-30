@@ -99,7 +99,7 @@ export class Sesion {
       localStorage.removeItem(CREDENCIAL);
       throw new SesionCaducada();
     }
-    if (!r.ok) throw new FalloDeMicrosoft();
+    if (!r.ok) throw new FalloDeMicrosoft(`entrada ${r.status}`);
     const d = (await r.json()) as { access_token: string; expires_in: number; refresh_token?: string };
     this.vale = d.access_token;
     this.hasta = Date.now() + (d.expires_in - 300) * 1000;
