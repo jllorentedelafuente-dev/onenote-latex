@@ -1,4 +1,5 @@
 /** Revisar una página: la tinta de cada recuadro junto a lo leído, con las dudas a la vista. */
+import { marcar, piezas } from "./diferencias";
 import { boton, botonIcono, h, tinta } from "./dom";
 import {
   corregir,
@@ -21,14 +22,14 @@ const TIPOS: [Tipo, string][] = [
 
 const elementos = (r: Recuadro) => r.renglones.flatMap((f) => f.elementos);
 
-function lectura(e: Pick<Elemento, "tipo" | "texto">): HTMLElement {
+function lectura(e: Pick<Elemento, "tipo" | "texto">, alDibujar = () => {}): HTMLElement {
   const sitio = h("span", { class: "lectura" });
   if (e.tipo === "dibujo") {
     sitio.append(h("em", {}, "Dibujo: se copia tal cual"));
   } else {
-    dibujar(sitio, e.tipo, e.texto).catch(() => {
-      sitio.replaceChildren(e.texto ? h("code", {}, e.texto) : h("em", {}, "No se ha podido leer"));
-    });
+    dibujar(sitio, e.tipo, e.texto)
+      .catch(() => sitio.replaceChildren(e.texto ? h("code", {}, e.texto) : h("em", {}, "No se ha podido leer")))
+      .then(alDibujar);
   }
   return sitio;
 }
@@ -161,6 +162,14 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
   let tipo: Tipo = e.tipo;
   let turno = 0;
   const vista = h("div", { class: "vista-previa", "aria-live": "polite" });
+  // la otra lectura y lo que se va a guardar, para señalar en rojo en qué no coinciden
+  let deLaOtra: ReturnType<typeof piezas> = [];
+  let deEsta: ReturnType<typeof piezas> = [];
+  const comparar = () => deLaOtra.length && marcar(deLaOtra, deEsta);
+  const otra: HTMLElement | "" = e.otra && lectura({ tipo: e.tipo, texto: e.otra }, () => {
+    deLaOtra = piezas(otra as HTMLElement);
+    comparar();
+  });
   const error = h("p", { class: "error", role: "alert" });
   const caja = h("textarea", {
     id: "latex",
@@ -195,7 +204,11 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
     try {
       const nueva = h("div");
       await dibujar(nueva, tipo, caja.value);
-      if (yo === turno) vista.replaceChildren(nueva);
+      if (yo !== turno) return;
+      vista.replaceChildren(nueva);
+      if (!e.otra) return;
+      deEsta = piezas(nueva);
+      comparar();
     } catch (fallo) {
       if (yo !== turno) return;
       error.textContent = fallo instanceof LatexNoValido ? fallo.message : "No se puede representar.";
@@ -226,11 +239,11 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
       },
       h("header", {}, h("h2", {}, "Corregir"), botonIcono("Cerrar sin guardar", "cerrar", () => ventana.close())),
       h("div", { class: "papel" }, tinta(e.trazos, "Tinta original")),
-      e.otra &&
+      otra &&
         h(
           "div",
           { class: "alternativa" },
-          h("div", {}, h("small", {}, "La otra lectura dice"), lectura({ tipo: e.tipo, texto: e.otra })),
+          h("div", {}, h("small", {}, "La otra lectura dice (en rojo, lo que cambia)"), otra),
           boton("Usar esta", () => ((tipo = e.tipo), (caja.value = e.otra), void comprobar()), "secundario"),
         ),
       segmentos,

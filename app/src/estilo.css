@@ -321,6 +321,7 @@ textarea {
   font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace;
   resize: vertical;
 }
+.distinto { color: var(--error) !important; background: color-mix(in srgb, var(--error) 14%, transparent); border-radius: 3px; }
 .vista-previa { min-height: 56px; padding: 8px 0; overflow-x: auto; overflow-y: hidden; }
 
 .telon { display: none; }
