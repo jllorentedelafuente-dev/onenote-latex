@@ -32,16 +32,39 @@ const MANIFIESTO = {
 };
 
 /** Guarda la app, nunca los apuntes: de esos se ocupa la página, que los borra al cerrar sesión. */
-function trabajador(archivos: string[], version: string): string {
+export function trabajador(archivos: string[], version: string): string {
   return `const CACHE = "app-${version}";
 const ARCHIVOS = ${JSON.stringify(archivos)};
+/** La página guardada y el programa que pide son de la misma versión. */
+async function completa(cache) {
+  const pagina = await cache.match("./");
+  const programa = pagina && /assets\\/index-[\\w-]+\\.js/.exec(await pagina.text());
+  return Boolean(programa && (await cache.match(programa[0])));
+}
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  // «reload»: el navegador puede tener aún la página anterior, que pide archivos que ya no existen
+  const nuevos = ARCHIVOS.map((a) => new Request(a, { cache: "reload" }));
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(nuevos);
+    if (!(await completa(cache))) {
+      await caches.delete(CACHE);
+      throw new Error("A medio publicar"); // se volverá a intentar al abrirla otra vez
+    }
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith("app-") && k !== CACHE) await caches.delete(k);
+    let rota = false;
+    for (const k of await caches.keys()) {
+      if (!k.startsWith("app-") || k === CACHE) continue;
+      rota ||= !(await completa(await caches.open(k)));
+      await caches.delete(k);
+    }
     await self.clients.claim();
+    // si la anterior quedó en blanco, se vuelve a abrir sola; si funcionaba, no se interrumpe
+    if (rota) for (const v of await self.clients.matchAll({ type: "window" })) void v.navigate(v.url).catch(() => {});
   })());
 });
 self.addEventListener("fetch", (e) => {
