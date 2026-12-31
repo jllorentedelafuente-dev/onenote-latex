@@ -25,6 +25,8 @@ Ninguna vía de fuga conocida abierta.
 - Los horarios de las ejecuciones, su duración y las variables son públicos. No dan acceso a nada.
 - Cambio posterior (31-12-2026): cada ejecución pide la siguiente. Lo hace un trabajo aparte, sin credenciales de Microsoft ni
   de Claude y sin código del repositorio. Su permiso temporal solo sirve para manejar las ejecuciones de este repositorio.
+- Cambio posterior (31-12-2026): los cuadernos de GoodNotes entran por la carpeta de la app, sin permisos nuevos. Son archivos
+  ajenos: el ensayo incluye uno dañado y otro con señuelos, y más de 10 000 alterados al azar solo dan el error previsto.
 - Tras quitar el permiso en Microsoft, lo que ya estuviera abierto puede seguir valiendo hasta una hora.
 
 ## Sin comprobar

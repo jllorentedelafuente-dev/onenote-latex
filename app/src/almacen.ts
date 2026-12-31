@@ -6,6 +6,10 @@ export interface Almacen {
   escribir(ruta: string, texto: string): Promise<void>;
   /** Los archivos de una carpeta, sin extensión, con una marca que cambia con su contenido. */
   versiones(carpeta: string): Promise<Record<string, string>>;
+  /** Deja un cuaderno donde la sincronización busca los de GoodNotes. */
+  subirCuaderno(archivo: File): Promise<void>;
+  /** La carpeta de OneDrive donde GoodNotes tiene que dejar sus copias, tal como se escribe allí. */
+  carpetaDeCuadernos(): Promise<string>;
 }
 
 export class SinConexion extends Error {}
@@ -22,8 +26,22 @@ globalThis.document?.addEventListener("securitypolicyviolation", (e) => {
   if (e.effectiveDirective === "connect-src") bloqueado = URL.canParse(e.blockedURI) ? new URL(e.blockedURI).hostname : "otro";
 });
 
-const RAIZ = "https://graph.microsoft.com/v1.0/me/drive/special/approot:/";
+const APP = "https://graph.microsoft.com/v1.0/me/drive/special/approot";
+const RAIZ = `${APP}:/`;
+const CUADERNOS = "goodnotes";
+const CUADERNO_MAX = 250_000_000; // más no lo admite Microsoft de una vez
 const RUTA = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*(?:\/[a-z0-9]+(?:[-_.][a-z0-9]+)*)*$/;
+
+export class CuadernoNoValido extends Error {}
+
+/** El nombre se conserva, porque será el título. Fuera lo que OneDrive no admite. */
+export function nombreDeCuaderno(archivo: { name: string; size: number }): string {
+  const m = /^(.*)\.goodnotes$/i.exec(archivo.name.normalize("NFC"));
+  if (!m) throw new CuadernoNoValido("Ese archivo no es un cuaderno de GoodNotes.");
+  if (archivo.size > CUADERNO_MAX) throw new CuadernoNoValido("El cuaderno pasa de 250 MB. Divídelo en GoodNotes.");
+  const nombre = m[1]!.replace(/["*:<>?/\\|\p{Cc}]/gu, " ").replace(/\s+/g, " ").replace(/^[\s.~]+|[\s.]+$/g, "").slice(0, 150);
+  return `${nombre || "Cuaderno"}.goodnotes`;
+}
 
 function comprobar(ruta: string): string {
   if (!RUTA.test(ruta)) throw new Error("Ruta no admitida");
@@ -78,6 +96,24 @@ export class OneDrive implements Almacen {
     if (!r.ok) throw new FalloDeMicrosoft(`guardar ${r.status}`);
   }
 
+  async subirCuaderno(archivo: File): Promise<void> {
+    const nombre = encodeURIComponent(nombreDeCuaderno(archivo));
+    const r = await this.graph(`${RAIZ}${CUADERNOS}/${nombre}:/content`, { method: "PUT", body: archivo });
+    if (!r.ok) throw new FalloDeMicrosoft(`subir ${r.status}`);
+  }
+
+  async carpetaDeCuadernos(): Promise<string> {
+    const datos = (await (await this.graph(APP)).json()) as { name?: string; parentReference?: { path?: string } };
+    const dentro = datos.parentReference?.path?.split("root:")[1] ?? "";
+    let encima = dentro;
+    try {
+      encima = decodeURIComponent(dentro);
+    } catch {
+      // ya venía sin codificar
+    }
+    return [...encima.split("/"), datos.name ?? "", CUADERNOS].filter(Boolean).join("/");
+  }
+
   async versiones(carpeta: string): Promise<Record<string, string>> {
     const salida: Record<string, string> = {};
     let url: string | undefined = `${RAIZ}${comprobar(carpeta)}:/children?$select=name,cTag&$top=200`;
@@ -107,6 +143,14 @@ export class Muestra implements Almacen {
 
   async escribir(ruta: string, texto: string): Promise<void> {
     this.escritos.set(comprobar(ruta), texto);
+  }
+
+  async subirCuaderno(archivo: File): Promise<void> {
+    nombreDeCuaderno(archivo);
+  }
+
+  async carpetaDeCuadernos(): Promise<string> {
+    return `Aplicaciones/Apuntes/${CUADERNOS}`;
   }
 
   async versiones(carpeta: string): Promise<Record<string, string>> {

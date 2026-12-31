@@ -64,6 +64,14 @@ export function avisos(e: Estado, ahora: number): Aviso[] {
       texto: "OneNote no las entrega. Suele pasar con las protegidas por contraseña.",
     });
   }
+  if (e.cuadernos_ilegibles) {
+    const uno = e.cuadernos_ilegibles === 1;
+    salida.push({
+      titulo: uno ? "Un cuaderno de GoodNotes no se puede abrir" : `${e.cuadernos_ilegibles} cuadernos de GoodNotes no se pueden abrir`,
+      texto: "Puede que se estuviera copiando. Si sigue así, ábrelo en GoodNotes y escribe algo para que lo copie otra vez.",
+      guia: `${guias()}/goodnotes.md`,
+    });
+  }
   return salida;
 }
 

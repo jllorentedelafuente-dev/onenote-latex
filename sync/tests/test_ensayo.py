@@ -18,7 +18,7 @@ con_latex = pytest.mark.skipif(
 def test_nada_privado_sale_de_onedrive(tmp_path, capfd):
     assert auditar([tmp_path]) == 0
     salida = capfd.readouterr().out
-    assert "MAL" not in salida and salida.count("BIEN") == 10
+    assert "MAL" not in salida and salida.count("BIEN") == 11
 
 
 def test_la_busqueda_encuentra_un_senuelo_escondido(tmp_path):

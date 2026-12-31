@@ -25,6 +25,7 @@ export interface Estado {
   uso?: Record<string, number>;
   lector?: { ejemplos?: number; cambio?: number; anterior?: boolean; orden?: string };
   secciones_omitidas: number;
+  cuadernos_ilegibles?: number;
   caducan: Record<string, number>;
 }
 
@@ -79,6 +80,14 @@ export interface Rama {
   paginas: Pagina[];
 }
 
+const GOODNOTES = "GoodNotes";
+
+/** Lo último primero, salvo en un cuaderno de GoodNotes: ese va por su número de página. */
+export function enOrden(paginas: Pagina[]): Pagina[] {
+  const cuaderno = paginas.every((p) => p.ruta[p.eliminada ? 1 : 0] === GOODNOTES);
+  return [...paginas].sort((a, b) => (cuaderno ? alfabeto.compare(a.titulo, b.titulo) : b.creada - a.creada));
+}
+
 /** Cuadernos, grupos y secciones, con «Eliminados» siempre al final. */
 export function arbol(paginas: Pagina[]): Rama {
   const raiz: Rama = { nombre: "", ruta: [], ramas: [], paginas: [] };
@@ -99,7 +108,7 @@ export function arbol(paginas: Pagina[]): Rama {
       const fin = esRaiz ? Number(a.nombre === ELIMINADOS) - Number(b.nombre === ELIMINADOS) : 0;
       return fin || alfabeto.compare(a.nombre, b.nombre);
     });
-    r.paginas.sort((a, b) => b.creada - a.creada);
+    r.paginas = enOrden(r.paginas);
     r.ramas.forEach((hija) => ordenar(hija, false));
   };
   ordenar(raiz, true);
@@ -125,7 +134,8 @@ export function correccionPendiente(p: Pagina, versiones: Record<string, string>
 const MOTIVOS: Record<number, string> = {
   12: "Claude no ha respondido",
   20: "la tinta no se puede leer",
-  30: "OneNote no la entrega",
+  21: "el cuaderno de GoodNotes no se puede leer",
+  30: "Microsoft no la entrega",
   31: "ha fallado la conexión con Microsoft",
 };
 

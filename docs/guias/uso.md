@@ -32,6 +32,8 @@ corriges una página, créalo otra vez.
 
 **Sin conexión.** Se puede leer lo que ya hayas abierto en ese iPad.
 
+**GoodNotes.** Tus cuadernos de GoodNotes también se pueden leer: mira [goodnotes.md](goodnotes.md).
+
 **Lo que borras en OneNote** pasa a **Eliminados** y no se borra solo.
 
 ¿Un aviso? Mira [mantenimiento.md](mantenimiento.md). ¿Algo sospechoso? [credenciales.md](credenciales.md).

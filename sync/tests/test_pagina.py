@@ -1,7 +1,7 @@
 from onenote_latex.contenido import separar_nombre
 from onenote_latex.documento import Bloque, Elemento, Renglon, formula_valida, frase_valida, generar
 from onenote_latex.lector_claude import DIBUJO, FORMULA, FRASE, Leida, Texto
-from onenote_latex.pagina import EN_DUDA, FUERA, convertir, trocear
+from onenote_latex.pagina import EN_DUDA, FUERA, _reubicar, convertir, trocear
 from onenote_latex.tinta import Trazo
 
 
@@ -136,3 +136,18 @@ def test_lo_que_rodea_a_un_dibujo_va_en_otro_trozo():
     dibujo = [Trazo(((1000, 0), (5900, 0), (5900, 2500), (3000, 2000), (1000, 0)))]
     [fila] = trocear(letras + dibujo + equis(3000, 900))
     assert [len(p.trazos) for p in fila] == [2, 3, 4]
+
+
+def test_lo_que_cae_dentro_del_recuadro_de_otro_es_suyo():
+    def signo(x, y):
+        return Trazo(((x, y), (x + 100, y + 100)), "#000000", 30)
+
+    # el primero se alarga hasta meterse en el segundo, como una igualdad junto a una llave alta
+    largo = [signo(x, 0) for x in (0, 150, 300)] + [signo(1000 + 150 * k, 0) for k in range(8)]
+    alto = [signo(950, 500), signo(2300, 500), signo(950, -20)]
+    grupos = [set(range(11)), {11, 12, 13}]
+    _reubicar([*largo, *alto], grupos, 200.0)
+    assert grupos == [{0, 1, 2}, set(range(3, 14))]
+    grupos = [set(range(7)), {11, 12, 13}]  # menos de una expresión: se queda
+    _reubicar([*largo, *alto], grupos, 200.0)
+    assert grupos == [set(range(7)), {11, 12, 13}]

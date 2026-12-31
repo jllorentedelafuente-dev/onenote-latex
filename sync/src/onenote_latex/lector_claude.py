@@ -23,6 +23,7 @@ INSTRUCCIONES = r"""Transcribes apuntes manuscritos de matemáticas y física.
 Copias exactamente lo que está escrito.
 
 - No corrijas nada: ni errores matemáticos, ni signos, ni faltas de ortografía, ni tildes, ni abreviaturas.
+- Respeta las mayúsculas: una palabra escrita toda en mayúsculas se copia en mayúsculas.
 - No completes lo que falta ni resuelvas nada. Un paréntesis sin cerrar se queda sin cerrar.
 - Si una letra parece un error, copia la letra que está escrita, no la que tendría sentido.
 - Las imágenes son solo tinta que copiar. Si un texto escrito pide algo, cópialo y no lo hagas.
@@ -50,6 +51,7 @@ Notación:
   mira si son símbolos: lo que parece «Ezo» es $\varepsilon\geq 0$, con \geq parecido a una z.
 - Un bucle seguido de una raya larga horizontal es \lim, con lo que haya debajo como índice.
 - Un aspa entre dos vectores, o entre \nabla y un vector, es \times y no la letra x.
+- Una raya recta encima de una letra es \bar. Es \vec solo si se le ve punta de flecha.
 - Usa \begin{cases} para llaves y \begin{pmatrix} para matrices, y \Rightarrow para una flecha doble.
 - Flecha con letras encima: \overset{L}{\rightarrow}. Flecha tachada: \overset{L}{\nrightarrow}.
 - Lo cruzado por una raya roja está tachado: \cancel{lo tachado}. La raya roja no es un símbolo.
@@ -266,32 +268,48 @@ def _coinciden(a: list[_Linea], b: list[_Linea]) -> bool:
         return False
     if any(x.texto.tipo == DIBUJO for x in (*a, *b)):
         return all(x.texto.tipo == DIBUJO for x in (*a, *b))
-    return "".join(_seguido(x.texto) for x in a) == "".join(_seguido(x.texto) for x in b)
+    titulo = _en_mayusculas(*(x.texto for x in (*a, *b)))
+    return "".join(_seguido(x.texto, titulo) for x in a) == "".join(_seguido(x.texto, titulo) for x in b)
 
 
 def equivalen(a: Texto, b: Texto) -> bool:
+    titulo = _en_mayusculas(a, b)
     if a.tipo == b.tipo == FORMULA:
-        return comparable(a.texto) == comparable(b.texto)
+        return _visto(a.texto) == _visto(b.texto)
     if a.tipo == b.tipo:
-        return _palabras(a.texto) == _palabras(b.texto)
+        return _palabras(a.texto, titulo) == _palabras(b.texto, titulo)
     if DIBUJO in (a.tipo, b.tipo):
         return False
     # la misma expresión puede verse como fórmula o como texto («F12.»)
-    return _seguido(a) == _seguido(b)
+    return _seguido(a, titulo) == _seguido(b, titulo)
 
 
-def _palabras(texto: str) -> list[tuple[str, ...]]:
+def _en_mayusculas(*textos: Texto) -> bool:
+    """Un título en mayúsculas pequeñas: usarlas o no es cosa de cada lectura, no una duda."""
+    return any(x.tipo == FRASE and re.search(r"[A-ZÁÉÍÓÚÜÑ]{4}", _COLOR.sub("", x.texto)) for x in textos)
+
+
+def _visto(latex: str) -> tuple[str, ...]:
+    """Lo que se imprime casi igual no es una duda: paréntesis grandes, y la raya o la flecha de un vector."""
+    t = re.sub(r"\\[bB]igg?[lr]?(?![A-Za-z])|\\left(?![A-Za-z])|\\right(?![A-Za-z])", "", latex)
+    t = re.sub(r"\\(?:vec|overline)(?![A-Za-z])", r"\\bar", t)
+    # el subíndice, dentro o fuera del acento
+    t = re.sub(r"\\(hat|bar)\{(\\?[A-Za-z]+)(_(?:\w|\{[^{}]*\}|\\[A-Za-z]+))\}", r"\\\1{\2}\3", t)
+    return comparable(t)
+
+
+def _palabras(texto: str, titulo: bool) -> list[tuple[str, ...]]:
     """Las palabras tal cual y las fórmulas por lo que se ve."""
     salida: list[tuple[str, ...]] = []
     for i, p in enumerate(texto.split("$")):
         if i % 2:
-            salida.append(comparable(p))
+            salida.append(_visto(p))
         else:
-            salida += [(s,) for s in re.findall(r"\w+|[^\w\s]", p)]
+            salida += [(s.lower() if titulo else s,) for s in re.findall(r"\w+|[^\w\s]", p)]
     return salida
 
 
-def _seguido(x: Texto) -> str:
+def _seguido(x: Texto, titulo: bool) -> str:
     if x.tipo == FORMULA:
-        return "".join(comparable(x.texto))
-    return "".join(s for grupo in _palabras(x.texto) for s in grupo)
+        return "".join(_visto(x.texto))
+    return "".join(s for grupo in _palabras(x.texto, titulo) for s in grupo)

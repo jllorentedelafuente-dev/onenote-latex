@@ -1,5 +1,7 @@
 """Trazos inventados: ninguno procede de apuntes reales."""
 
+import math
+
 import pytest
 
 from onenote_latex.tachones import limpiar
@@ -132,3 +134,9 @@ def test_un_exponente_tachado_nada_mas_escribirlo():
 )
 def test_una_letra_que_acaba_en_una_raya_larga_no_esta_tachada(letra):
     assert not limpiar([*pi(900), *letra]).rayas
+
+
+def test_una_phi_con_el_circulo_sin_cerrar_no_esta_tachada():
+    circulo = [(130 + 120 * math.cos(a / 10), 200 + 120 * math.sin(a / 10)) for a in range(0, 54)]
+    raya = [(60, 400), (200, 0)]
+    assert not limpiar([circulo, raya]).quitar

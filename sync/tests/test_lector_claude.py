@@ -218,3 +218,24 @@ def test_el_verde_vuelve_a_ser_el_color_de_la_tinta():
     assert (a.texto.texto, a.color) == (r"a=\textcolor{tintaE71225}{b}", "#000000")
     [[[b]]] = leidas([ejercicio(2)], r, r)
     assert (b.texto.texto, b.color) == ("a={b}", "")
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "iguales"),
+    [
+        (r"\vec{B}=\Big(\frac{1}{2}-1\Big)\hat{u}_{\rho}", r"\bar{B}=(\frac{1}{2}-1)\hat{u_{\rho}}", True),
+        (r"\left(x\right)\rightarrow y", r"(x)\rightarrow y", True),
+        (r"\hat{u}_\rho", r"\bar{u}_\rho", False),
+        (r"\vec{B}", "B", False),
+        ("X=1", "x=1", False),
+    ],
+)
+def test_lo_que_se_imprime_casi_igual_no_es_una_duda(a, b, iguales):
+    assert equivalen(Texto(FORMULA, a), Texto(FORMULA, b)) is iguales
+
+
+def test_las_mayusculas_de_un_titulo_no_son_una_duda():
+    titulo = Texto(FRASE, "LUZ Y SOMBRA DE $M$")
+    assert equivalen(titulo, Texto(FRASE, "Luz y sombra de $M$"))
+    assert not equivalen(titulo, Texto(FRASE, "Luz y sombra de $m$"))
+    assert not equivalen(Texto(FRASE, "punto P"), Texto(FRASE, "punto p"))

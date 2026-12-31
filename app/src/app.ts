@@ -1,4 +1,4 @@
-import { Copias, deJson, FalloDeMicrosoft, Muestra, OneDrive, SesionCaducada, SinConexion, type Almacen } from "./almacen";
+import { Copias, CuadernoNoValido, deJson, FalloDeMicrosoft, Muestra, OneDrive, SesionCaducada, SinConexion, type Almacen } from "./almacen";
 import { avisos, hace } from "./avisos";
 import { APLICACION } from "./configuracion";
 import {
@@ -6,6 +6,7 @@ import {
   buscar,
   correccionPendiente,
   ELIMINADOS,
+  enOrden,
   esCorrecciones,
   situacion,
   type Correcciones,
@@ -44,7 +45,7 @@ export function portada(raiz: HTMLElement, sesion: Sesion, error = ""): void {
       { class: "portada" },
       h("div", { class: "marca", "aria-hidden": "true" }, "∫"),
       h("h1", {}, "Apuntes"),
-      h("p", {}, "Tus notas de OneNote, pasadas a LaTeX."),
+      h("p", {}, "Tus notas de OneNote y GoodNotes, pasadas a LaTeX."),
       error && h("p", { class: "error", role: "alert" }, error),
       entrar,
       !APLICACION && h("small", {}, "La entrada se activará cuando la aplicación esté registrada en Microsoft."),
@@ -279,7 +280,7 @@ class Biblioteca {
     const suyas = buscando
       ? buscar(this.paginas, this.busqueda)
       : this.seccion
-        ? this.paginas.filter((p) => p.ruta.join("\n") === ruta).sort((a, b) => b.creada - a.creada)
+        ? enOrden(this.paginas.filter((p) => p.ruta.join("\n") === ruta))
         : this.paginas
             .filter((p) => !p.eliminada)
             .sort((a, b) => Math.max(b.cambio, b.creada) - Math.max(a.cambio, a.creada))
@@ -585,6 +586,54 @@ class Biblioteca {
 
   // --- estado
 
+  /** Cómo traer los cuadernos de GoodNotes. La carpeta se pregunta al abrirlo: su nombre depende del idioma. */
+  private goodnotes(): HTMLElement {
+    const carpeta = h("code", {}, "…");
+    const mensaje = h("p", { role: "status" });
+    const elegir = h("input", { type: "file", multiple: true, hidden: true });
+    const subir = boton("Subir un cuaderno", () => elegir.click(), "secundario");
+    elegir.addEventListener("change", async () => {
+      const archivos = [...(elegir.files ?? [])];
+      elegir.value = "";
+      subir.disabled = true;
+      try {
+        for (const [i, a] of archivos.entries()) {
+          mensaje.textContent = archivos.length > 1 ? `Subiendo ${i + 1} de ${archivos.length}…` : "Subiendo…";
+          await this.almacen.subirCuaderno(a);
+        }
+        if (archivos.length) mensaje.textContent = "Hecho. Se leerá en la próxima sincronización.";
+      } catch (fallo) {
+        mensaje.textContent = fallo instanceof CuadernoNoValido ? fallo.message : this.motivo(fallo);
+      }
+      subir.disabled = false;
+    });
+    const plegado = h(
+      "details",
+      { class: "goodnotes" },
+      h("summary", {}, "Notas de GoodNotes"),
+      h("p", {}, "Para que se lean solas, activa en los ajustes de GoodNotes la copia de seguridad automática:"),
+      h(
+        "ul",
+        {},
+        h("li", {}, "Servicio: OneDrive, con la misma cuenta de Microsoft con la que entras aquí."),
+        h("li", {}, "Formato: documento de GoodNotes, no solo PDF."),
+        h("li", {}, "Carpeta: ", carpeta),
+      ),
+      h("p", {}, "También puedes exportar un cuaderno como documento de GoodNotes y subirlo tú."),
+      subir,
+      elegir,
+      mensaje,
+    );
+    plegado.addEventListener("toggle", () => {
+      if (!plegado.open || carpeta.textContent !== "…") return;
+      this.almacen.carpetaDeCuadernos().then(
+        (c) => (carpeta.textContent = c),
+        (fallo) => (mensaje.textContent = this.motivo(fallo)),
+      );
+    });
+    return plegado;
+  }
+
   private verEstado(): void {
     const e = this.estado;
     const ahora = Date.now() / 1000;
@@ -625,6 +674,7 @@ class Biblioteca {
       h("dl", {}, ...datos.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
       e?.lector?.anterior && volver,
       mensaje,
+      this.goodnotes(),
       this.sesion &&
         h(
           "footer",

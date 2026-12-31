@@ -12,6 +12,7 @@ from onenote_latex.documento import (
     Bloque,
     Elemento,
     Renglon,
+    abrir_filas,
     agrandar,
     atar_iguales,
     compilar,
@@ -350,3 +351,51 @@ def test_un_dibujo_recortado_no_lleva_lo_de_fuera():
 def test_el_recorte_se_puede_componer():
     e = Elemento("dibujo", "", 1.0, TINTA, recorte=(0, 0, 300, 300))
     assert compilar(generar("t", "", [Bloque("P1", (Renglon((e,)),))]))
+
+
+APILADAS = r"\begin{matrix}%s\end{matrix}"
+
+
+def test_lineas_apiladas_con_su_llave():
+    apiladas = APILADAS % r"a=\frac{1}{2}\\b"
+    assert abrir_filas(apiladas + r"\}\Rightarrow c") == (
+        r"\left." + APILADAS % r"a=\frac{1}{2}\\[6pt]b" + r"\right\}\Rightarrow c"
+    )
+    assert abrir_filas(r"\{" + APILADAS % "a") == r"\left\{" + APILADAS % "a" + r"\right."
+    for igual in (
+        r"\begin{cases}a\\b\end{cases}",
+        r"\{a,b\}",
+        MATRIZ,
+        r"\begin{pmatrix}\frac{1}{2}\\b\end{pmatrix}",
+    ):
+        assert abrir_filas(igual) == igual
+
+
+@con_latex
+def test_se_componen_las_lineas_apiladas_y_lo_subrayado():
+    textos = [
+        ("formula", APILADAS % r"a=\frac{1}{2}\\b=\frac{3}{4}" + r"\}\Rightarrow c"),
+        ("frase", r"\underline{Sí} $a_n$: \underline{uno $x^2$}"),
+    ]
+    bloques = [Bloque("1", tuple(Renglon((Elemento(t, x, 1.0, TINTA),)) for t, x in textos))]
+    assert [e.tipo for b in sustituir_rotas(bloques) for r in b.renglones for e in r.elementos] == [
+        "formula",
+        "frase",
+    ]
+    assert r"\uline{Sí}" in generar("t", "f", bloques)
+
+
+def test_un_titulo_de_otro_color_va_en_su_linea():
+    def linea(tipo, texto):
+        return Renglon((Elemento(tipo, texto, 1.0, TINTA, color="#000000"),))
+
+    azul = r"\textcolor{tinta007AFF}{%s}"
+    renglones = [
+        linea("formula", "a=1"),
+        linea("frase", azul % "Tema dos,"),
+        linea("frase", azul % "sigue"),
+        linea("formula", "b=2"),
+        linea("frase", azul % "ojo" + " aquí"),
+    ]
+    juntos = [len(r.elementos) for r in documento._parrafos(renglones)]
+    assert juntos == [1, 2, 2]

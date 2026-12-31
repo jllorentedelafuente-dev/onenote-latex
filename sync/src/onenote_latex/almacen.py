@@ -5,11 +5,17 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote
 
 from .graph import BASE, ClienteGraph, ErrorGraph
 
+COPIAS = "goodnotes"  # la carpeta donde GoodNotes deja sus copias
+CUADERNO = ".goodnotes"
+CARPETAS_MAX = 500
 _RUTA = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*(?:/[a-z0-9]+(?:[-_.][a-z0-9]+)*)*")
 
 
@@ -20,11 +26,22 @@ def comprobar_ruta(ruta: str) -> str:
     return ruta
 
 
+@dataclass(frozen=True)
+class Copia:
+    """Un cuaderno que ha dejado GoodNotes. Su carpeta y su nombre los pone el usuario."""
+
+    ruta: tuple[str, ...]
+    marca: str  # cambia cuando cambia su contenido
+    bytes: int
+
+
 class Almacen(Protocol):
     def leer(self, ruta: str) -> bytes | None: ...
     def escribir(self, ruta: str, datos: bytes) -> None: ...
     def borrar(self, ruta: str) -> None: ...
     def versiones(self, carpeta: str) -> dict[str, str]: ...
+    def copias(self) -> list[Copia]: ...
+    def leer_copia(self, copia: Copia) -> bytes: ...
 
 
 class Carpeta:
@@ -52,6 +69,17 @@ class Carpeta:
     def versiones(self, carpeta: str) -> dict[str, str]:
         archivos = (self._raiz / comprobar_ruta(carpeta)).glob("*.json")
         return {a.name: hashlib.sha256(a.read_bytes()).hexdigest() for a in archivos}
+
+    def copias(self) -> list[Copia]:
+        raiz = self._raiz / COPIAS
+        archivos = sorted(a for a in raiz.rglob("*") if a.is_file() and a.suffix.lower() == CUADERNO)
+        return [
+            Copia(a.relative_to(raiz).parts, hashlib.sha256(a.read_bytes()).hexdigest(), a.stat().st_size)
+            for a in archivos
+        ]
+
+    def leer_copia(self, copia: Copia) -> bytes:
+        return self._raiz.joinpath(COPIAS, *copia.ruta).read_bytes()
 
 
 class OneDrive:
@@ -90,3 +118,35 @@ class OneDrive:
             if error.estado == 404:
                 return {}
             raise
+
+    def copias(self) -> list[Copia]:
+        return list(self._recorrer(()))
+
+    def _recorrer(self, carpeta: tuple[str, ...]) -> Iterator[Copia]:
+        pendientes = [carpeta]
+        for _ in range(CARPETAS_MAX):
+            if not pendientes:
+                return
+            actual = pendientes.pop()
+            url = f"{_de_copias(actual)}:/children?$select=name,cTag,eTag,size,folder,file&$top=200"
+            try:
+                for a in self._cliente.listar(url):
+                    ruta = (*actual, a["name"])
+                    if "folder" in a:
+                        pendientes.append(ruta)
+                    elif a["name"].lower().endswith(CUADERNO):
+                        yield Copia(ruta, a.get("cTag") or a["eTag"], a["size"])
+            except ErrorGraph as error:
+                if error.estado != 404:
+                    raise
+        raise RuntimeError("Demasiadas carpetas")
+
+    def leer_copia(self, copia: Copia) -> bytes:
+        return self._cliente.descargar(f"{BASE}{_de_copias(copia.ruta)}:/content")
+
+
+def _de_copias(ruta: tuple[str, ...]) -> str:
+    """Los nombres vienen de OneDrive, que no admite barras en ellos; codificados, no salen de su carpeta."""
+    if any(n in ("", ".", "..") for n in ruta):
+        raise ValueError("Ruta no admitida")
+    return "/me/drive/special/approot:/" + "/".join(quote(n, safe="") for n in (COPIAS, *ruta))

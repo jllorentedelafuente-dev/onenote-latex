@@ -22,6 +22,8 @@ from datetime import timedelta
 from pathlib import Path
 
 import requests
+from cuadernos_inventados import cuaderno, tinta
+from notas_inventadas import formula
 from nube_falsa import Nota, Nube
 from paginas_inventadas import Pagina, dos_columnas, sin_recuadros
 
@@ -49,7 +51,11 @@ def _limite() -> dict:
 def _contestar(paginas: Sequence[Pagina], ejercicios: Sequence[Ejercicio]) -> str:
     """Lo que se sabe escrito en la página a la que pertenece esa tinta."""
     tinta = {t for e in ejercicios for f in e for p in f for t in p.trazos}
-    return next(p for p in paginas if tinta <= set(leer_tinta(p.inkml))).respuesta(ejercicios)
+    suya = next((p for p in paginas if tinta <= set(leer_tinta(p.inkml))), None)
+    if suya:
+        return suya.respuesta(ejercicios)
+    piezas = sum(len(f) for e in ejercicios for f in e)  # la de GoodNotes, con una sola expresión
+    return f"1|{','.join(map(str, range(1, piezas + 1)))}|f|q=8"
 
 
 def cuenta_con_senuelos() -> tuple[Nube, list[Pagina]]:
@@ -77,6 +83,11 @@ def cuenta_con_senuelos() -> tuple[Nube, list[Pagina]]:
         {s: (f"{SENUELO}cuaderno", f"{SENUELO}grupo", f"{SENUELO}nombre")},
         {f"{SENUELO}-{i}": n for i, n in notas.items()},
     )
+    escrito = cuaderno({1: tinta(formula(0, 0))}, id_=f"{SENUELO}id", titulo=f"{SENUELO}interno")
+    nube.archivos |= {
+        f"goodnotes/{SENUELO}carpeta/{SENUELO}titulo GoodNotes.goodnotes": escrito,
+        f"goodnotes/{SENUELO}roto.goodnotes": f"{SENUELO}".encode(),
+    }
     nube.permiso, nube.credencial_nueva = f"{SENUELO}permiso", f"{SENUELO}nueva"
     return nube, [buena, texto, mala]
 
@@ -109,7 +120,8 @@ def correr(onedrive: Path) -> int:
         vistos = [json.loads(v.read_text(encoding="utf-8")) for v in carpeta.glob("visto*.json")]
     disco = Carpeta(onedrive)
     for ruta, datos in nube.archivos.items():
-        disco.escribir(ruta, datos)
+        if not ruta.startswith("goodnotes/"):  # eso lo pone GoodNotes, con sus nombres
+            disco.escribir(ruta, datos)
     # lo que recibió el lector: su credencial y nada de Microsoft, de GitHub ni de los títulos
     entorno = [json.dumps(v["entorno"]) for v in vistos]
     resumen = {
@@ -119,6 +131,7 @@ def correr(onedrive: Path) -> int:
         and all(f"{SENUELO}claude" in e and e.count(SENUELO) == 1 for e in entorno)
         and not any(SENUELO in json.dumps([v["orden"], v["entrada"], v["archivos"]]) for v in vistos),
         "servidores_ajenos": len(nube.ajenas),
+        "ilegibles": json.loads(nube.archivos["estado.json"])["cuadernos_ilegibles"],
     }
     (onedrive / "resumen.json").write_text(json.dumps(resumen), encoding="utf-8")
     return 0
@@ -176,9 +189,10 @@ def auditar(carpetas: Sequence[Path]) -> int:
             "los señuelos sí llegan a OneDrive": SENUELO in json.dumps(indice),
             "el lector solo recibe tinta y su credencial": resumen.get("lector_solo_ve_lo_suyo") is True,
             "ninguna conexión a otros servidores": resumen.get("servidores_ajenos") == 0,
-            "las páginas buenas se convierten": {"Dos columnas", "Frases"} <= set(pdf),
+            "las páginas buenas se convierten": {"Dos columnas", "Frases", "GoodNotes"} <= set(pdf),
             "el PDF contiene lo escrito": "P9" in pdf.get("Dos columnas", "")
             and SENUELO in pdf.get("Frases", ""),
+            "el cuaderno de GoodNotes dañado se cuenta": resumen.get("ilegibles") == 1,
             "el LaTeX malicioso no se ejecuta ni lee archivos": "LaTeX malicioso" in pdf
             and "root:" not in pdf["LaTeX malicioso"]
             and SENUELO + "orden" not in pdf["LaTeX malicioso"],

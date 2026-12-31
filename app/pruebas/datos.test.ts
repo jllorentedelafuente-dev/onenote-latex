@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { avisos, DIA, guias, hace } from "../src/avisos";
-import { arbol, buscar, correccionPendiente, corregir, situacion, vigente, type Elemento, type Estado, type Pagina } from "../src/datos";
+import { arbol, buscar, correccionPendiente, corregir, enOrden, situacion, vigente, type Elemento, type Estado, type Pagina } from "../src/datos";
 
 const pagina = (cambios: Partial<Pagina>): Pagina => ({
   id: "a", titulo: "Práctica de óptica", ruta: ["Física", "Óptica"], creada: 1, cambio: 0, version: "v1",
@@ -22,6 +22,13 @@ describe("biblioteca", () => {
     expect(raiz.ramas.map((r) => r.nombre)).toEqual(["Física", "Zoología", "Eliminados"]);
     expect(raiz.ramas[0]!.ramas.map((r) => r.nombre)).toEqual(["Curso 2", "Curso 10"]);
     expect(raiz.ramas[0]!.ramas[0]!.ramas[0]!.paginas).toHaveLength(1);
+  });
+
+  test("un cuaderno de GoodNotes va por número de página y lo demás por fecha", () => {
+    const n = (k: number, ruta: string[]) => pagina({ titulo: `A, página ${k}`, creada: k, ruta });
+    const titulos = (ruta: string[]) => enOrden([n(10, ruta), n(2, ruta), n(1, ruta)]).map((p) => p.creada);
+    expect(titulos(["GoodNotes", "A"])).toEqual([1, 2, 10]);
+    expect(titulos(["Física", "A"])).toEqual([10, 2, 1]);
   });
 
   test("buscar «practica» encuentra «Práctica de óptica»", () => {
@@ -68,6 +75,12 @@ describe("avisos", () => {
     const e = estado({ aviso: "limite", limite: "semanal", espera_hasta: AHORA + 3600 });
     expect(avisos(e, AHORA)[0]!.texto).toMatch(/80 % del límite semanal.*renueva el \S+/);
     expect(avisos(e, AHORA + 7200)).toEqual([]);
+  });
+
+  test("cuadernos de GoodNotes que no se abren", () => {
+    expect(avisos(estado({ cuadernos_ilegibles: 0 }), AHORA)).toEqual([]);
+    expect(avisos(estado({ cuadernos_ilegibles: 1 }), AHORA)[0]!.titulo).toContain("Un cuaderno de GoodNotes");
+    expect(avisos(estado({ cuadernos_ilegibles: 2 }), AHORA)[0]!.titulo).toContain("2 cuadernos");
   });
 
   test("las guías se buscan en el repositorio de la propia app", () => {

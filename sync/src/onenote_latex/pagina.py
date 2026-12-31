@@ -138,11 +138,16 @@ def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
     if not quedan:  # todo se ha tomado por tachado: mejor enseñarlo tal cual
         limpieza, quedan = limpiar([]), list(range(len(trazos)))
     altura = altura_letra([trazos[i] for i in quedan])
+    grupos = [
+        [p for e in renglon for p in _apartar_dibujo(trazos, [quedan[i] for i in e], altura)]
+        for renglon in renglones.separar([trazos[i] for i in quedan])
+    ]
+    _reubicar(trazos, [g for fila in grupos for g in fila], altura)
     filas = []
     puestas: set[int] = set()
-    for renglon in renglones.separar([trazos[i] for i in quedan]):
+    for renglon in grupos:
         fila = []
-        for suyos in (p for e in renglon for p in _apartar_dibujo(trazos, [quedan[i] for i in e], altura)):
+        for suyos in renglon:
             rayas = {r for r, t in limpieza.rayas.items() if suyos & set(t)} - puestas
             puestas |= rayas
             orden = sorted(suyos | rayas)
@@ -150,6 +155,42 @@ def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
             fila.append(Pieza(tuple(trazos[i] for i in orden), tachan))
         filas.append(fila)
     return filas
+
+
+PARTE_MIN = 8  # trazos; menos es un signo o un nombre que sigue con lo que tiene al lado
+
+
+def _reubicar(trazos: Sequence[Trazo], grupos: Sequence[set[int]], altura: float) -> None:
+    """Una parte suelta de un trozo que cae entera dentro del recuadro de otro pasa a ese otro.
+
+    El lector solo sabe de quién es la tinta por el recuadro que la rodea: si no, se la deja sin leer.
+    """
+    justas = [caja_de([trazos[i] for i in g]) for g in grupos]
+    m = altura / 2  # una raya encima de una letra puede asomar
+    cajas = [(x0 - m, y0 - m, x1 + m, y1 + m) for x0, y0, x1, y1 in justas]
+    con_dibujo = [es_dibujo([trazos[i] for i in g], altura) for g in grupos]
+    for k, grupo in enumerate(grupos):
+        for parte in _sueltas(trazos, grupo, altura):
+            if len(parte) < PARTE_MIN:
+                continue
+            x0, y0, x1, y1 = caja_de([trazos[i] for i in parte])
+            for j, caja in enumerate(cajas):
+                if j != k and not con_dibujo[j] and dentro((x0, y0), caja) and dentro((x1, y1), caja):
+                    grupo -= parte
+                    grupos[j].update(parte)
+                    break
+
+
+def _sueltas(trazos: Sequence[Trazo], grupo: set[int], altura: float) -> list[set[int]]:
+    """Las partes de un trozo separadas por un hueco del ancho de una letra. Si no hay huecos, ninguna."""
+    partes: list[set[int]] = []
+    fin = -float("inf")
+    for i in sorted(grupo, key=lambda i: trazos[i].caja[0]):
+        if trazos[i].caja[0] - fin > altura:
+            partes.append(set())
+        partes[-1].add(i)
+        fin = max(fin, trazos[i].caja[2])
+    return partes if len(partes) > 1 else []
 
 
 def _apartar_dibujo(trazos: Sequence[Trazo], suyos: Sequence[int], altura: float) -> list[set[int]]:

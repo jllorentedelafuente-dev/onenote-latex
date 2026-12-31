@@ -45,8 +45,8 @@ _PERMITIDOS = set(
     nrightarrow nRightarrow
     supseteq to rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto implies iff
     longrightarrow Longrightarrow uparrow downarrow nearrow searrow rightharpoonup xrightarrow therefore
-    because left right big Big bigg Bigg bigl bigr Bigl Bigr not langle rangle lfloor rfloor lceil rceil lvert
-    rvert vert
+    Uparrow Downarrow because left right big Big bigg Bigg bigl bigr Bigl Bigr not langle rangle lfloor rfloor
+    lceil rceil lvert rvert vert
     Vert lVert rVert lbrace rbrace lbrack rbrack
     hat bar vec dot ddot tilde overline underline widehat widetilde overrightarrow overbrace underbrace
     overset underset stackrel substack binom boxed cancel
@@ -57,6 +57,8 @@ _PERMITIDOS = set(
 FRASE_LARGA = 6  # palabras; con menos es una nota junto a las fórmulas y no se corta
 _ESPANOL = re.compile("[áéíóúüñçÁÉÍÓÚÜÑ¿¡ºª]")
 _COLOR = re.compile(r"\\textcolor\{(tinta[0-9A-F]{6})\}(?=\s*\{)")
+_SUBRAYADO = re.compile(r"\\underline(?=\s*\{)")
+_FILAS = re.compile(r"\\begin\{(matrix|aligned|array|cases)\}(?:(?!\\begin\{).)*?\\end\{\1\}", re.S)
 _GRANDES = re.compile(r"\\[bB]igg?[lr]?(?![A-Za-z])")
 _ENTORNOS = {"matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "cases", "array", "aligned"}
 _TACHADO = r"\\cancel\s*\{\s*\d+\s*\}"
@@ -197,6 +199,25 @@ def agrandar(latex: str) -> str:
     return "".join(cambios.get(i, "") + c for i, c in enumerate(latex))
 
 
+def abrir_filas(latex: str) -> str:
+    """Varias líneas una sobre otra: sin pisarse si llevan fracciones, y con su llave suelta de su alto."""
+
+    def filas(m: re.Match[str]) -> str:
+        return re.sub(r"\\\\(?!\s*\[)", r"\\\\[6pt]", m[0]) if r"\frac" in m[0] else m[0]
+
+    latex = _FILAS.sub(filas, latex)
+    if r"\left" in latex:
+        return latex
+    llave = re.compile(rf"(\\\{{\s*)?({_FILAS.pattern})(\s*\\\}})?".replace(r"\1", r"\3"), re.S)
+
+    def crecer(m: re.Match[str]) -> str:
+        if not m[1] and not m[4]:
+            return m[0]
+        return (r"\left\{" if m[1] else r"\left.") + m[2] + (r"\right\}" if m[4] else r"\right.")
+
+    return llave.sub(crecer, latex)
+
+
 def subir_corregido(latex: str) -> str:
     """Un número tachado en un exponente y el que lo sustituye, a distinta altura: el nuevo más arriba.
 
@@ -287,6 +308,11 @@ def _frase(texto: str) -> str | None:
         if None in partes:
             return None
         return rf"{partes[0]}\textcolor{{{m[1]}}}{{{partes[1]}}}{partes[2]}"
+    m = _SUBRAYADO.search(texto)
+    if m and texto.count("$", 0, m.start()) % 2 == 0 and (fin := _cierre(texto, m.end())) is not None:
+        inicio = texto.index("{", m.end()) + 1
+        partes = [_frase(p) for p in (texto[: m.start()], texto[inicio:fin], texto[fin + 1 :])]
+        return None if None in partes else rf"{partes[0]}\uline{{{partes[1]}}}{partes[2]}"
     trozos = texto.split("$")
     if len(trozos) % 2 == 0:
         return escapar(texto)
@@ -349,7 +375,7 @@ def _color(e: Elemento) -> str:
 
 
 def _presentar(latex: str) -> str:
-    return rf"\displaystyle {agrandar(atar_iguales(subir_corregido(latex)))}"
+    return rf"\displaystyle {agrandar(abrir_filas(atar_iguales(subir_corregido(latex))))}"
 
 
 def _formula(latex: str) -> str:
@@ -425,6 +451,16 @@ def _dibujo_grande(e: Elemento) -> bool:
     return max(x1 - x0, y1 - y0) >= DIBUJO_GRANDE
 
 
+def _es_titulo(linea: Sequence[Elemento]) -> bool:
+    """Una línea del papel con solo texto, todo en un color distinto del principal."""
+    return bool(linea) and all(
+        e.tipo == "frase"
+        and (m := _COLOREADA.fullmatch(e.texto.strip()))
+        and _cierre(e.texto.strip(), m.end(1) - 1) == len(e.texto.strip()) - 1
+        for e in linea
+    )
+
+
 def _parrafos(renglones: Sequence[Renglon]) -> list[Renglon]:
     """Lo seguido llena el ancho de la hoja, sin los saltos de línea del papel.
 
@@ -433,9 +469,12 @@ def _parrafos(renglones: Sequence[Renglon]) -> list[Renglon]:
     salida: list[Renglon] = []
     derecha = borde_derecho([r.elementos for r in renglones])
     linea: tuple[Elemento, ...] = ()
+    titulo = False
     for r in renglones:
         aparte = r.apartado or r.tecleado or (salida and salida[-1].tecleado)
         aparte = aparte or any(map(_dibujo_grande, r.elementos))
+        titulo, antes = _es_titulo(r.elementos), titulo
+        aparte = aparte or titulo != antes  # un título de dos líneas sigue siendo uno
         if salida and not aparte and not empieza_parrafo(salida[-1].elementos, linea, r.elementos, derecha):
             salida[-1] = replace(salida[-1], elementos=salida[-1].elementos + r.elementos)
         else:

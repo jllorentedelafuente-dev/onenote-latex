@@ -11,7 +11,7 @@ export const ORDENES = new Set(
     leq geq le ge neq ne lt gt ll gg approx sim simeq cong equiv propto in notin ni subset supset subseteq
     nrightarrow nRightarrow
     supseteq to rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto implies iff
-    longrightarrow Longrightarrow uparrow downarrow nearrow searrow rightharpoonup xrightarrow therefore
+    longrightarrow Longrightarrow uparrow downarrow Uparrow Downarrow nearrow searrow rightharpoonup xrightarrow therefore
     because left right big Big bigg Bigg bigl bigr Bigl Bigr not langle rangle lfloor rfloor lceil rceil lvert
     rvert vert
     Vert lVert rVert lbrace rbrace lbrack rbrack

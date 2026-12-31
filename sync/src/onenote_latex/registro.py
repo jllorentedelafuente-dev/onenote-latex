@@ -13,6 +13,7 @@ import requests
 
 from .autorizacion import AutorizacionCaducada, ErrorAutorizacion
 from .claude import ErrorClaude, LimiteAlcanzado, UsoExtraActivo
+from .goodnotes import ErrorGoodNotes
 from .graph import ErrorGraph
 from .tinta import ErrorTinta
 
@@ -34,6 +35,7 @@ _CODIGOS: tuple[tuple[type[BaseException], int], ...] = (
     (UsoExtraActivo, 11),
     (ErrorClaude, 12),
     (ErrorTinta, 20),
+    (ErrorGoodNotes, 21),
     (ErrorGraph, 30),
     (requests.RequestException, 31),
     (AutorizacionCaducada, 32),

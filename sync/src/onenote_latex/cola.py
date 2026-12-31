@@ -1,4 +1,4 @@
-"""Decide qué páginas revisar, cuáles leer y cuándo publicarlas.
+"""Decide qué páginas revisar, cuáles leer y cuándo publicarlas. Vienen de OneNote y de GoodNotes.
 
 La fecha que da OneNote no cambia al añadir tinta, así que los cambios se detectan por su contenido.
 """
@@ -15,6 +15,7 @@ from typing import Protocol
 from . import correcciones, documento, tecleado, tinta
 from .almacen import Almacen
 from .claude import ErrorClaude, LimiteAlcanzado, UsoExtraActivo
+from .cuadernos import Cuadernos
 from .graph import ContenidoPagina, ErrorGraph, Respuesta
 from .mejora import Mejora
 from .pagina import Lector, convertir
@@ -48,7 +49,8 @@ class Ficha:
 
     titulo: str = ""
     ruta: list[str] = field(default_factory=list)
-    seccion: str = ""
+    seccion: str = ""  # de OneNote; vacía si la página es de GoodNotes
+    copia: str = ""  # la del cuaderno de GoodNotes con la que se revisó por última vez
     creada: float = 0.0
     cambio: float = 0.0  # última vez que se vio distinta
     revisada: float = 0.0
@@ -77,6 +79,8 @@ class Estado:
     uso: dict[str, float] = field(default_factory=dict)  # parte gastada de cada límite
     lector: dict = field(default_factory=dict)  # lo que ha aprendido de las correcciones
     secciones_omitidas: int = 0
+    cuadernos: dict[str, dict] = field(default_factory=dict)  # lo que se sabe de cada copia de GoodNotes
+    cuadernos_ilegibles: int = 0
     caducan: dict[str, float] = field(default_factory=dict)  # cuándo caduca cada autorización
 
     @classmethod
@@ -115,14 +119,16 @@ def _tinta(version: str) -> str:
     return version.partition("-")[0]
 
 
-def original(trazos: list[Trazo]) -> bytes:
+def original(trazos: list[Trazo], marcador: list[Trazo] | None = None) -> bytes:
     """La página tal como se escribió, para compararla con el resultado."""
-    x0, y0, x1, y1 = caja_de(trazos)
+    marcador = marcador or []
+    x0, y0, x1, y1 = caja_de([*trazos, *marcador])
     lineas = "".join(
-        f'<polyline stroke="{t.color}" stroke-width="{t.grosor:g}" points="'
+        f"<polyline{' opacity="0.4"' if i < len(marcador) else ''} "
+        f'stroke="{t.color}" stroke-width="{t.grosor:g}" points="'
         + " ".join(f"{x:.0f},{y:.0f}" for x, y in (t.puntos if len(t.puntos) > 1 else t.puntos * 2))
         + '"/>'
-        for t in trazos
+        for i, t in enumerate([*marcador, *trazos])
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0 - 200:.0f} {y0 - 200:.0f} '
@@ -150,6 +156,8 @@ class Sincronizacion:
         self._mejora, self._uso = mejora, uso
         self.estado = Estado.de(almacen.leer("estado.json"))
         self._ids: dict[str, str] = {}  # identificador propio -> el de OneNote, que no se guarda
+        self._goodnotes = Cuadernos(almacen, self.estado.cuadernos, identificador)
+        self._marcador: dict[str, list[Trazo]] = {}  # lo subrayado con fluorescente
         self._corregidas: dict[str, str] = {}  # versión de las correcciones de cada página
 
     def ejecutar(self) -> None:
@@ -226,8 +234,22 @@ class Sincronizacion:
 
     def _listar(self) -> None:
         """Pone al día qué páginas existen. Lo que no se ha podido listar no se da por eliminado."""
-        secciones = list(self._onenote.secciones())
-        padres = {g["id"]: g for g in self._onenote.grupos()}
+        # lo que no quepa en este rato se deja para la próxima vez
+        self._goodnotes.listar(self._reloj, self._reloj() + DURACION / 2)
+        self.estado.cuadernos_ilegibles = self._goodnotes.ilegibles
+        try:
+            secciones = list(self._onenote.secciones())
+            padres = {g["id"]: g for g in self._onenote.grupos()}
+        except ErrorGraph as error:
+            usa_onenote = any(f.seccion for f in self.estado.paginas.values())
+            if (
+                error.estado in (401, 429)
+                or error.estado >= 500
+                or usa_onenote
+                or not self._goodnotes.paginas
+            ):
+                raise
+            secciones, padres = [], {}  # quien solo usa GoodNotes puede no tener OneNote
         sin_abrir, vistas = set(), set()
         for s in secciones:
             try:
@@ -245,14 +267,21 @@ class Sincronizacion:
                 f.titulo, f.ruta = p.get("title") or "", _ruta(s, padres)
                 f.seccion, f.creada = identificador(s["id"]), _segundos(p.get("createdDateTime"))
                 f.eliminada = False
+        for i, p in self._goodnotes.paginas.items():
+            f = self.estado.paginas.setdefault(i, Ficha())
+            f.titulo, f.ruta, f.creada, f.eliminada = p.titulo, p.ruta, p.creada, False
+        vistas |= self._goodnotes.paginas.keys() | self._goodnotes.sin_abrir
         self.estado.secciones_omitidas = len(sin_abrir)
         for i, f in self.estado.paginas.items():
-            f.eliminada = f.eliminada or (i not in vistas and f.seccion not in sin_abrir)
+            f.eliminada = f.eliminada or (i not in vistas and (not f.seccion or f.seccion not in sin_abrir))
 
     def _turno(self) -> list[str]:
         """Las pendientes, corregidas y recientes siempre; del resto, las que llevan más sin revisar."""
         fichas = self.estado.paginas
-        orden = sorted(self._ids, key=lambda i: -fichas[i].reciente)
+        orden = sorted(
+            [*self._ids, *filter(self._ha_cambiado, self._goodnotes.paginas)],
+            key=lambda i: -fichas[i].reciente,
+        )
         siempre = [
             i
             for k, i in enumerate(orden)
@@ -263,16 +292,31 @@ class Sincronizacion:
         resto = sorted(set(orden) - set(siempre), key=lambda i: fichas[i].revisada)[:POR_TURNO]
         return sorted([*siempre, *resto], key=lambda i: -fichas[i].reciente)
 
+    def _ha_cambiado(self, i: str) -> bool:
+        """Una página de GoodNotes solo se revisa si su cuaderno se ha vuelto a copiar o le falta algo."""
+        f, p = self.estado.paginas[i], self._goodnotes.paginas[i]
+        al_dia = f.estado in (HECHA, OMITIDA) and f.correcciones == self._corregidas.get(i, "")
+        return not al_dia or f.copia != _copia(p.copia.marca, f.titulo)
+
+    def _bajar(self, i: str) -> tuple[list[Trazo], tuple[Objeto, ...]]:
+        if i in self._goodnotes.paginas:
+            c = self._goodnotes.contenido(i)
+            self._marcador = {i: c.marcador}
+            return [t for t in c.trazos if t.visible], c.objetos
+        _, contenido = self._onenote.contenido(self._ids[i])
+        trazos = [t for t in tinta.leer(contenido.inkml) if t.visible] if contenido.inkml else []
+        return trazos, tecleado.leer(contenido.html)
+
     def _revisar(self, i: str) -> tuple[list[Trazo], tuple[Objeto, ...]]:
         """Descarga la página y anota si ha cambiado. Devuelve su tinta, si toca leerla, y lo tecleado."""
         f, ahora = self.estado.paginas[i], self._reloj()
-        _, contenido = self._onenote.contenido(self._ids[i])
-        trazos = [t for t in tinta.leer(contenido.inkml) if t.visible] if contenido.inkml else []
-        objetos = tecleado.leer(contenido.html)
+        trazos, objetos = self._bajar(i)
         huella = _huella(f.titulo, trazos, objetos)
         version = _version(huella, self._corregidas.get(i, ""))
         conocida, igual, misma_tinta = bool(f.vista), f.vista == version, _tinta(f.vista) == huella
         f.revisada, f.vista = ahora, version
+        if i in self._goodnotes.paginas:
+            f.copia = _copia(self._goodnotes.paginas[i].copia.marca, f.titulo)
         if not igual:
             f.intentos = f.error = 0
             if conocida and not misma_tinta:
@@ -312,7 +356,7 @@ class Sincronizacion:
         espera = self.estado.espera_hasta
         if self._reloj() < espera and correcciones.por_leer(corregidas).keys() - partes.keys():
             raise LimiteAlcanzado(self.estado.limite, int(espera))  # hay texto separado que leer
-        con_imagenes, imagenes = tecleado.preparar(objetos, self._onenote.recurso)
+        con_imagenes, imagenes = tecleado.preparar(objetos, self._recurso(i))
         bloques, secciones = convertir(trazos, self._lector, conocidas, con_imagenes, corregidas, partes)
         # antes que el PDF: si algo falla después, lo leído no se vuelve a pagar
         self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones, partes))
@@ -326,7 +370,7 @@ class Sincronizacion:
         for nombre, datos in imagenes.items():  # el .tex las necesita para volver a compilarse
             self._almacen.escribir(f"{carpeta}/{nombre}", datos)
         self._almacen.escribir(f"{carpeta}/pagina.pdf", pdf)
-        self._almacen.escribir(f"{carpeta}/original.svg", original(trazos))
+        self._almacen.escribir(f"{carpeta}/original.svg", original(trazos, self._marcador.get(i)))
         f.correcciones = self._corregidas.get(i, "")
         f.hecha, f.estado, f.error, f.intentos = f.vista, HECHA, 0, 0
         f.dudas = sum(documento.dudoso(e) for b in bloques for r in b.renglones for e in r.elementos)
@@ -335,6 +379,11 @@ class Sincronizacion:
         self._guardar_estado()
         if anterior:
             self._almacen.borrar(f"paginas/{i}/{anterior}")
+
+    def _recurso(self, i: str) -> Callable[[str], bytes]:
+        if i in self._goodnotes.paginas:
+            return lambda id_: self._goodnotes.adjunto(i, id_)
+        return self._onenote.recurso
 
     def _anotar_fallo(self, f: Ficha, error: Exception) -> None:
         f.error, f.ultimo_intento = codigo(error), self._reloj()
@@ -366,6 +415,11 @@ class Sincronizacion:
 
 def _json(datos: dict) -> bytes:
     return json.dumps(datos, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _copia(marca: str, titulo: str) -> str:
+    """El título lleva el número de página: si cambia hay que rehacer el PDF."""
+    return hashlib.sha256(f"{marca}/{titulo}".encode()).hexdigest()[:16]
 
 
 def _ruta(seccion: dict, grupos: dict[str, dict]) -> list[str]:

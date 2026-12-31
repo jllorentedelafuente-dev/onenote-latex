@@ -42,6 +42,7 @@ class Nube:
         self.archivos: dict[str, bytes] = {}
         self.permiso = "permiso"
         self.credencial_nueva = "credencial-nueva"
+        self.sin_onenote = False
         self.ajenas: list[str] = []  # peticiones a otros servidores
 
     # lo que usa el programa de `requests.Session`
@@ -60,6 +61,8 @@ class Nube:
             return Respuesta(404)
         if headers != {"Authorization": f"Bearer {self.permiso}"}:
             return Respuesta(401)
+        if self.sin_onenote and "/onenote/" in ruta:
+            return Respuesta(404)
         if ruta.startswith(APROOT):
             return self._onedrive(metodo, ruta.removeprefix(APROOT), data)
         assert metodo == "GET"  # OneNote es de solo lectura
@@ -78,11 +81,14 @@ class Nube:
                 del self.archivos[a]
             return Respuesta(204)
         if accion == "children":
-            hijos = [
-                {"name": a.rpartition("/")[2], "cTag": hashlib.sha256(d).hexdigest()}
-                for a, d in dentro.items()
-            ]
-            return _json({"value": hijos})
+            hijos: dict[str, dict] = {}
+            for a, d in dentro.items():
+                nombre, _, resto = a.removeprefix(f"{ruta}/").partition("/")
+                hijos.setdefault(
+                    nombre, {"name": nombre, "cTag": hashlib.sha256(d).hexdigest(), "size": len(d)}
+                )
+                hijos[nombre] |= {"folder": {}} if resto else {"file": {}}
+            return _json({"value": list(hijos.values())})
         return Respuesta(302, headers={"Location": f"https://{DESCARGA}/{ruta}"})
 
     def _onenote(self, ruta: str) -> Respuesta:

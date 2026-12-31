@@ -154,7 +154,9 @@ def _recien_tachado(formas: list[_Forma], i: int) -> tuple[int, ...]:
     if f.largo < SOBRESALE * max(x1 - x0, y1 - y0):
         return ()
     curvo = any(
-        formas[j].recta < 0.9 and math.dist(formas[j].puntos[0], formas[j].puntos[-1]) > formas[j].lado / 3
+        formas[j].recta < 0.9
+        and math.dist(formas[j].puntos[0], formas[j].puntos[-1])
+        > max(formas[j].lado / 3, formas[j].largo / 5)
         for j in bajo
     )
     return bajo if curvo else ()
