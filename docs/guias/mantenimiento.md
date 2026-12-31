@@ -19,12 +19,17 @@
 
 3. Para lanzarla a mano: **Run workflow**.
 
+Cada ejecución espera 30 minutos y pide la siguiente, porque GitHub se salta muchos turnos de su horario. Mientras
+espera sale como **Waiting**: es lo normal. Si cancelas una, la cadena se corta y la reanuda el siguiente turno que
+GitHub lance, o tú con **Run workflow**. La espera está en **Settings** › **Environments** › **espera**: si falta, la
+cadena se detiene sola.
+
 ## Encender y apagar
 
 En una ventana de PowerShell, después de `cd "C:\Claude code\Latex"`:
 
 - Encender: `gh variable set SINCRONIZAR --body si`
-- Apagar: `gh variable delete SINCRONIZAR`
+- Apagar: `gh variable delete SINCRONIZAR`. La que estuviera esperando pide una más, que ya no hace nada.
 - Páginas por ejecución, 0 sin límite:
   `gh variable set LIMITE_PAGINAS --env sincronizacion --body 5`
 

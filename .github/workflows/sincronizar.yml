@@ -51,3 +51,38 @@ jobs:
           MICROSOFT_APLICACION: ${{ vars.MICROSOFT_APLICACION }}
           CLAUDE_CADUCA: ${{ vars.CLAUDE_CADUCA }}
           LIMITE_PAGINAS: ${{ vars.LIMITE_PAGINAS || '5' }}
+
+  # GitHub se salta muchos turnos del horario: cada ejecución deja pedida la siguiente.
+  # Va aparte para que quien puede lanzar ejecuciones no vea ninguna credencial.
+  siguiente:
+    name: Pedir la siguiente
+    needs: sincronizar
+    # también si ha fallado; no si se cancela o si la sincronización está apagada
+    if: ${{ !cancelled() && vars.SINCRONIZAR == 'si' && github.ref == 'refs/heads/main' && !github.event.repository.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # este entorno espera 30 minutos antes de empezar, sin ocupar una máquina
+    environment: espera
+    permissions:
+      actions: write
+    steps:
+      - name: Pedir la siguiente ejecución
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLUJO: repos/${{ github.repository }}/actions/workflows/sincronizar.yml
+          ESTA: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # sin la espera del entorno, la cadena no pararía de lanzarse
+          segundos="$(gh api "$ESTA" --jq 'now - (.run_started_at | fromdate) | floor')"
+          if [ "$segundos" -lt 1500 ]; then
+            echo "Falta la espera del entorno: no se pide otra"
+            exit 1
+          fi
+          # si ya hay otra posterior, la cadena sigue por ella y no se duplica
+          posteriores="$(gh api "$FLUJO/runs?per_page=30" --jq '[.workflow_runs[] | select(.run_number > (env.GITHUB_RUN_NUMBER | tonumber) and .conclusion != "cancelled" and .conclusion != "skipped")] | length')"
+          if [ "$posteriores" -gt 0 ]; then
+            echo "Ya hay otra posterior"
+            exit 0
+          fi
+          gh api --method POST "$FLUJO/dispatches" -f ref=main --silent
+          echo "Pedida la siguiente"

@@ -1,7 +1,15 @@
 """Lo que un flujo de GitHub no puede hacer, porque lo que deja a la vista es público."""
 
+import json
+import os
 import re
+import shutil
+import subprocess
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 FLUJOS = {
     f.name: f.read_text(encoding="utf-8")
@@ -45,3 +53,59 @@ def test_nombres_que_github_admite():
     assert nombres == {"MICROSOFT_CREDENCIAL", "CLAUDE_CREDENCIAL", "RENOVACION_CREDENCIAL"}
     guia = (Path(__file__).resolve().parents[2] / "docs/guias/credenciales.md").read_text(encoding="utf-8")
     assert all(guia.count(n) >= 1 for n in nombres)
+
+
+def test_quien_pide_la_siguiente_no_ve_credenciales_ni_ejecuta_codigo_del_repositorio():
+    sincronizar, siguiente = FLUJOS["sincronizar.yml"].split("\n  siguiente:\n")
+    assert "secrets." not in siguiente and "uses:" not in siguiente
+    assert "environment: espera" in siguiente
+    assert "actions: write" in siguiente and "actions: write" not in sincronizar
+    assert [n for n, t in FLUJOS.items() if "actions: write" in t] == ["sincronizar.yml"]
+
+
+def _pedir(tmp_path, segundos, otras):
+    """Ejecuta el paso de verdad, con un `gh` falso que aplica los filtros con jq."""
+    paso = FLUJOS["sincronizar.yml"].split("\n  siguiente:\n")[1].split("        run: |\n")[1]
+    guion = "\n".join(linea[10:] for linea in paso.splitlines())
+    empezo = datetime.fromtimestamp(time.time() - segundos, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    esta = {"run_number": 7, "conclusion": None, "run_started_at": empezo}
+    (tmp_path / "esta.json").write_text(json.dumps(esta), encoding="utf-8")
+    (tmp_path / "lista.json").write_text(json.dumps({"workflow_runs": [*otras, esta]}), encoding="utf-8")
+    falso = """gh() {
+  case "$*" in
+    *POST*) echo "$*" >> pedidas ;;
+    *per_page*) jq -r "$4" lista.json ;;
+    *) jq -r "$4" esta.json ;;
+  esac
+}
+"""
+    entorno = {**os.environ, "FLUJO": "flujo", "ESTA": "esta", "GITHUB_RUN_NUMBER": "7"}
+    r = subprocess.run(
+        [shutil.which("bash"), "-e", "-c", falso + guion],
+        cwd=tmp_path,
+        env=entorno,
+        capture_output=True,
+        text=True,
+    )
+    pedidas = tmp_path / "pedidas"
+    return r.returncode, pedidas.read_text().splitlines() if pedidas.exists() else []
+
+
+@pytest.mark.skipif(not (shutil.which("jq") and shutil.which("bash")), reason="hacen falta bash y jq")
+@pytest.mark.parametrize(
+    ("segundos", "otras", "codigo", "veces"),
+    [
+        (1900, [], 0, 1),
+        (1900, [{"run_number": 6, "conclusion": "success"}], 0, 1),
+        (1900, [{"run_number": 8, "conclusion": None}], 0, 0),
+        (1900, [{"run_number": 8, "conclusion": "failure"}], 0, 0),
+        (1900, [{"run_number": 8, "conclusion": "cancelled"}], 0, 1),
+        (1900, [{"run_number": 8, "conclusion": "skipped"}], 0, 1),
+        (120, [], 1, 0),
+    ],
+)
+def test_pide_una_sola_siguiente_y_nunca_sin_espera(tmp_path, segundos, otras, codigo, veces):
+    salida, pedidas = _pedir(tmp_path, segundos, otras)
+    assert salida == codigo
+    assert len(pedidas) == veces
+    assert all("flujo/dispatches -f ref=main" in p for p in pedidas)
