@@ -64,7 +64,7 @@ jobs:
     # este entorno espera 30 minutos antes de empezar, sin ocupar una máquina
     environment: espera
     permissions:
-      actions: write
+      actions: write # para pedir la siguiente ejecución
     steps:
       - name: Pedir la siguiente ejecución
         env:
