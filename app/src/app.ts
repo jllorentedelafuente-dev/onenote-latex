@@ -337,7 +337,7 @@ class Biblioteca {
     crearConjunto({
       paginas,
       detalle: (p) => [p.ruta.at(-1), fecha(p)].filter(Boolean).join(" · "),
-      leer: (p) => this.archivo(p, "pagina.pdf"),
+      leer: async (p) => (await import("./limpio")).pdfLimpio(await this.archivo(p, "pagina.pdf")),
       motivo: (e) => this.motivo(e),
       entregar,
       alQuitar: (p) => {
@@ -523,7 +523,12 @@ class Biblioteca {
     ventana.showModal();
     try {
       // se descargan antes: el iPad solo deja compartir justo después de tocar
-      const [pdf, tex] = await Promise.all([this.archivo(p, "pagina.pdf"), this.archivo(p, "pagina.tex")]);
+      const [conMarcas, texConMarcas, { pdfLimpio, texLimpio }] = await Promise.all([
+        this.archivo(p, "pagina.pdf"),
+        this.archivo(p, "pagina.tex"),
+        import("./limpio"),
+      ]);
+      const [pdf, tex] = [await pdfLimpio(conMarcas), texLimpio(texConMarcas)];
       const opciones: [string, File][] = [
         ["PDF", new File([pdf.slice()], `${nombre}.pdf`, { type: "application/pdf" })],
         ["LaTeX", new File([tex.slice()], `${nombre}.tex`, { type: "text/plain" })],

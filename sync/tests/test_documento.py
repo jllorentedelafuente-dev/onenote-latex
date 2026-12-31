@@ -1,5 +1,7 @@
+import re
 import shutil
 import subprocess
+import zlib
 from dataclasses import replace
 
 import pytest
@@ -279,6 +281,10 @@ def test_la_duda_va_al_margen_de_su_linea(tmp_path):
     marcada = [linea for linea in lineas if "?" in linea]
     assert len(marcada) == 1 and marcada[0].lstrip().startswith("?") and "z" in marcada[0]
     assert "x" in marcada[0].split("z")[0]  # la duda no estaba al principio de la línea
+    # así la reconoce la app para quitarla al exportar (`app/src/limpio.ts`)
+    flujos = re.findall(rb"stream\r?\n(.*?)endstream", (tmp_path / "p.pdf").read_bytes(), re.S)
+    contenido = b"".join(zlib.decompress(f) for f in flujos if f[:1] == b"\x78")
+    assert len(re.findall(rb"0\.9 0\.45 0 rg 0\.9 0\.45 0 RG\s[^?]*\(\?\)\]TJ\s0 g 0 G", contenido)) == 1
 
 
 def texto(linea, y, hasta, *, desde=0, tipo="frase"):

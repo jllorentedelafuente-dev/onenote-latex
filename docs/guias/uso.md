@@ -20,6 +20,8 @@ Al escribir una fórmula, los botones de encima meten la raíz, la fracción o l
 las esquinas para quedarte solo con una parte. Si una expresión es mitad texto y mitad dibujo, elige **Texto y dibujo**, encierra
 el dibujo con el marco y deja escrito abajo solo el texto. **Volver a juntar** lo deshace.
 
+**Compartir.** El PDF y el LaTeX salen limpios, sin las interrogaciones de las dudas: esas solo se ven dentro de la app.
+
 **Juntar varias páginas en un PDF.** En la lista, pulsa **Seleccionar** y marca las páginas; puedes cambiar de sección sin perder
 lo marcado. Pulsa **Juntar en un PDF**, arrástralas para ordenarlas, ponle título y crea el PDF. Es una copia: si después
 corriges una página, créalo otra vez.
