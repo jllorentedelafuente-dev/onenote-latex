@@ -12,14 +12,19 @@ import {
 } from "./datos";
 import { dibujar, dudoso, LatexNoValido } from "./formula";
 import { recortar } from "./recortar";
+import { juntar, marcoInicial, repartir, separar } from "./separar";
 
 /** Guarda un recuadro corregido. Lanza un error si no se ha podido. */
 export type Guardar = (huella: string, r: Recuadro) => Promise<void>;
 
-const TIPOS: [Tipo, string][] = [
+/** «mixto» solo existe en la ventana: al guardar se separa en un texto y un dibujo. */
+type Modo = Tipo | "mixto";
+
+const TIPOS: [Modo, string][] = [
   ["formula", "Fórmula"],
   ["frase", "Texto"],
   ["dibujo", "Dibujo"],
+  ["mixto", "Texto y dibujo"],
 ];
 
 const elementos = (r: Recuadro) => r.renglones.flatMap((f) => f.elementos);
@@ -132,13 +137,19 @@ export function revision(leidos: Record<string, Recuadro>, correcciones: Correcc
                   {
                     type: "button",
                     class: dudoso(e) ? "expresion duda" : "expresion",
-                    onclick: () =>
-                      editar(e, (nuevo) => {
-                        const renglones = r.renglones.map((g, a) =>
-                          a === fila ? { ...g, elementos: g.elementos.map((x, b) => (b === k ? nuevo : x)) } : g,
-                        );
-                        return cambiar(huella, { ...r, renglones });
-                      }),
+                    onclick: () => {
+                      const poner = (nuevos: Elemento[]) =>
+                        cambiar(huella, {
+                          ...r,
+                          renglones: r.renglones.map((g, a) => (a === fila ? { ...g, elementos: nuevos } : g)),
+                        });
+                      const { separado } = e;
+                      editar(
+                        e,
+                        (partes) => poner(f.elementos.flatMap((x, b) => (b === k ? partes : [x]))),
+                        separado ? () => poner(juntar(f.elementos, separado)) : undefined,
+                      );
+                    },
                   },
                   lectura(e),
                   estado && h("span", { class: "etiqueta" }, estado),
@@ -160,8 +171,12 @@ function motivo(e: unknown): string {
 }
 
 /** Ventana para corregir una expresión. No deja guardar nada que no se pueda representar. */
-export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>): void {
-  let tipo: Tipo = e.tipo;
+export function editar(
+  e: Elemento,
+  guardar: (partes: Elemento[]) => Promise<void>,
+  rehacer?: () => Promise<void>,
+): void {
+  let tipo: Modo = e.tipo;
   let turno = 0;
   const vista = h("div", { class: "vista-previa", "aria-live": "polite" });
   // la otra lectura y lo que se va a guardar, para señalar en rojo en qué no coinciden
@@ -183,26 +198,42 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
   });
   caja.value = e.texto;
   const aceptar = h("button", { type: "submit", class: "principal" });
-  const editor = h("div", { class: "campo" }, h("label", { for: "latex" }, "LaTeX"), teclas(caja, () => tipo === "frase"), caja);
+  const editor = h("div", { class: "campo" }, h("label", { for: "latex" }, "LaTeX"), teclas(caja, () => tipo === "frase" || tipo === "mixto"), caja);
   const segmentos = h("div", { class: "segmentos", role: "group", "aria-label": "Qué es" });
   const ayuda = h("div", { class: "ayuda" });
   const original = h("div", { class: "papel" }, tinta(e.trazos, "Tinta original"));
   const recorte = recortar(e.trazos, e.recorte, () => void comprobar());
+  const marco = recortar(
+    e.trazos,
+    marcoInicial(e.trazos),
+    () => void comprobar(),
+    "Encierra el dibujo con el marco: se copiará tal cual. Lo de fuera saldrá como el texto que pongas abajo.",
+    false,
+  );
+  // en un texto las fórmulas van entre signos $; al cambiar de modo no hay que escribirlos ni quitarlos a mano
+  const elegir = (nuevo: Modo) => {
+    const sola = /^\$([^$]*)\$$/.exec(caja.value.trim());
+    if (tipo === "formula" && nuevo === "mixto" && caja.value.trim() && !caja.value.includes("$")) caja.value = `$${caja.value.trim()}$`;
+    else if (tipo === "mixto" && nuevo === "formula" && sola) caja.value = sola[1]!;
+    tipo = nuevo;
+    void comprobar();
+  };
 
   const comprobar = async () => {
     const yo = ++turno;
     segmentos.replaceChildren(
-      ...TIPOS.map(([valor, nombre]) =>
+      ...TIPOS.filter(([valor]) => valor !== "mixto" || e.trazos.length > 1).map(([valor, nombre]) =>
         h(
           "button",
-          { type: "button", "aria-pressed": String(tipo === valor), onclick: () => ((tipo = valor), void comprobar()) },
+          { type: "button", "aria-pressed": String(tipo === valor), onclick: () => elegir(valor) },
           nombre,
         ),
       ),
     );
     editor.hidden = tipo === "dibujo";
-    editor.firstElementChild!.textContent = tipo === "frase" ? "Texto, con las fórmulas entre signos $" : "LaTeX";
-    original.hidden = tipo === "dibujo";
+    editor.firstElementChild!.textContent = tipo === "frase" || tipo === "mixto" ? "Texto, con las fórmulas entre signos $" : "LaTeX";
+    original.hidden = tipo === "dibujo" || tipo === "mixto";
+    marco.elemento.hidden = tipo !== "mixto";
     recorte.elemento.hidden = tipo !== "dibujo";
     const igual = tipo === "dibujo" ? String(recorte.valor() ?? "") === String(e.recorte ?? "") : caja.value === e.texto;
     aceptar.textContent = tipo === e.tipo && igual ? "Está bien así" : "Guardar";
@@ -212,8 +243,12 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
     if (tipo === "dibujo") return vista.replaceChildren(tinta(e.trazos, "Así quedará el dibujo", recorte.valor()));
     try {
       const nueva = h("div");
-      await dibujar(nueva, tipo, caja.value);
+      const partes = tipo === "mixto" ? repartir(e.trazos, marco.valor()) : null;
+      if (partes && !partes.dibujo.length) throw new LatexNoValido("Dentro del marco no hay nada: ponlo alrededor del dibujo.");
+      if (partes && !partes.texto.length) throw new LatexNoValido("Todo ha quedado dentro del marco. Si es solo un dibujo, elige «Dibujo».");
+      await dibujar(nueva, tipo === "formula" ? "formula" : "frase", caja.value);
       if (yo !== turno) return;
+      if (partes) return vista.replaceChildren(nueva, tinta(partes.dibujo, "Así quedará el dibujo"));
       vista.replaceChildren(nueva);
       if (!e.otra) return;
       deEsta = piezas(nueva);
@@ -238,7 +273,12 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
           if (aceptar.disabled) return;
           aceptar.disabled = true;
           try {
-            await guardar(corregir(e, tipo, tipo === "dibujo" ? "" : caja.value.trim(), recorte.valor()));
+            const texto = caja.value.trim();
+            await guardar(
+              tipo === "mixto"
+                ? separar(e, marco.valor(), texto)
+                : [corregir(e, tipo, tipo === "dibujo" ? "" : texto, recorte.valor())],
+            );
             ventana.close();
           } catch (fallo) {
             error.textContent = motivo(fallo);
@@ -257,12 +297,26 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
         ),
       segmentos,
       recorte.elemento,
+      marco.elemento,
       editor,
       ayuda,
       h("small", {}, "Así quedará"),
       vista,
       error,
-      h("footer", {}, aceptar),
+      h(
+        "footer",
+        {},
+        rehacer &&
+          boton("Volver a juntar", async () => {
+            try {
+              await rehacer();
+              ventana.close();
+            } catch (fallo) {
+              error.textContent = motivo(fallo);
+            }
+          }, "enlace"),
+        aceptar,
+      ),
     ),
   );
   ventana.addEventListener("close", () => ventana.remove());

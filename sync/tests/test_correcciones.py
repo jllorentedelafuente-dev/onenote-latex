@@ -231,3 +231,20 @@ def test_un_recorte_imposible_no_llega_al_latex(malo):
     }
     with pytest.raises(ValueError):
         elemento(e)
+
+
+def test_una_expresion_separada_en_texto_y_dibujo_sale_entera(tmp_path):
+    m = Mundo(tmp_path, p1=caja(0))
+    m.pasar()
+    corregir(m, "p1", 0, "z=7")
+    ruta = f"correcciones/{identificador('p1')}.json"
+    datos = json.loads(m.disco.leer(ruta))
+    [b] = datos["recuadros"].values()
+    [e] = b["renglones"][0]["elementos"]
+    texto = e | {"tipo": "frase", "texto": "sea $z=7$ aquí", "trazos": e["trazos"][:1], "separado": "1"}
+    dibujo = e | {"tipo": "dibujo", "texto": "", "trazos": e["trazos"][1:], "separado": "1"}
+    b["renglones"][0]["elementos"] = [texto, dibujo]
+    m.disco.escribir(ruta, json.dumps(datos).encode())
+    m.pasar()
+    assert "z=7" in tex(m) and tex(m).count(r"\begin{tikzpicture}") == 1
+    assert (m.leidos, m.indice()["p1"]["dudas"]) == ([1], 0)

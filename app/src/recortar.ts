@@ -14,6 +14,8 @@ export function recortar(
   trazos: Trazo[],
   inicial: Recorte | null | undefined,
   alCambiar: () => void,
+  ayuda = "Arrastra las esquinas para recortar. Lo que quede fuera no saldrá en el PDF.",
+  conEntero = true,
 ): { elemento: HTMLElement; valor(): Recorte | null } {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of trazos.flatMap((t) => t.puntos)) {
@@ -33,7 +35,7 @@ export function recortar(
     "div",
     { class: "recorte" },
     h("div", { class: "papel" }, lienzo),
-    h("div", { class: "recorte-pie" }, h("small", {}, "Arrastra las esquinas para recortar. Lo que quede fuera no saldrá en el PDF."), entero),
+    h("div", { class: "recorte-pie" }, h("small", {}, ayuda), conEntero && entero),
   );
 
   function pintar(): void {

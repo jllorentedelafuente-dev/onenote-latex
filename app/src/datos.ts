@@ -48,6 +48,8 @@ export interface Elemento {
   revisado?: boolean;
   antes?: string;
   recorte?: Recorte | null;
+  /** Las partes de una misma expresión separada comparten esta marca, para poder juntarlas otra vez. */
+  separado?: string;
   trazos: Trazo[];
 }
 
