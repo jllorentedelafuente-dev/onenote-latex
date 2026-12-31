@@ -24,8 +24,8 @@ from cuadernos_inventados import (
 from notas_inventadas import formula, letra, recuadro
 
 from onenote_latex import goodnotes, recuadros
-from onenote_latex.goodnotes import SOBRE_PDF, Cuaderno, ErrorGoodNotes, U, descomprimir
-from onenote_latex.tecleado import Aviso, Imagen, Parrafo, Tramo
+from onenote_latex.goodnotes import Cuaderno, ErrorGoodNotes, U, descomprimir
+from onenote_latex.tecleado import Aviso, Imagen, Papel, Parrafo, Tramo
 from onenote_latex.tinta import caja_de
 
 FORMA = letra(1000, 2000)[0]
@@ -120,7 +120,19 @@ def test_papel_oscuro_se_pasa_a_papel_blanco():
 
 
 def test_el_fluorescente_no_es_escritura():
-    c = abrir(*tinta(letra(0, 0)), trazo(boligrafo(FORMA, 24), AMARILLO, fluorescente=True))
+    encima = trazo(boligrafo(letra(0, 0)[0], 24), AMARILLO, fluorescente=True)
+    c = abrir(*tinta(letra(0, 0)), encima)
+    assert (len(c.trazos), len(c.marcador)) == (1, 1)
+
+
+def test_salvo_si_se_escribe_con_el():
+    aparte = trazo(boligrafo(FORMA, 24), AMARILLO, fluorescente=True)
+    c = abrir(*tinta(letra(0, 0)), aparte, *tinta(letra(0, 5000)))
+    assert (len(c.trazos), c.marcador) == (3, [])
+    assert cerca(c.trazos[1], FORMA)  # en su orden
+    assert goodnotes._luz(c.trazos[1].color) <= 0.5  # y se puede leer sobre blanco
+    # en una hoja impresa puede estar resaltando lo que hay debajo
+    c = abrir(*tinta(letra(0, 0)), aparte, adjuntos={"PAPEL": b"/Font "})
     assert (len(c.trazos), len(c.marcador)) == (1, 1)
 
 
@@ -164,10 +176,17 @@ def test_lo_desconocido_se_dice():
     assert isinstance(o.partes[0], Aviso)
 
 
-@pytest.mark.parametrize(("pdf", "avisa"), [(b"%PDF 1 0 obj", False), (b"%PDF /Font <<", True)])
-def test_avisa_si_se_escribe_sobre_un_pdf(pdf, avisa):
-    objetos = abrir(*tinta(letra(0, 0)), adjuntos={"PAPEL": pdf}).objetos
-    assert [o.partes[0].texto for o in objetos] == [SOBRE_PDF] * avisa
+@pytest.mark.parametrize(
+    ("papel", "impreso"),
+    [
+        (b"%PDF 1 0 obj /ProcSet[/ImageB]", False),
+        (b"%PDF /Font <<", True),
+        (b"%PDF /Subtype /Image", True),  # un escaneo
+    ],
+)
+def test_reconoce_la_hoja_impresa(papel, impreso):
+    c = abrir(*tinta(letra(0, 0)), adjuntos={"PAPEL": papel}, hoja=3)
+    assert c.papel == (Papel("PAPEL", 3, 21000, 29700) if impreso else None)
 
 
 def test_lz4_con_repeticiones():

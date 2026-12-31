@@ -11,6 +11,7 @@ from .tinta import Caja, Trazo, caja_de
 
 ALTO_MIN = 700  # centésimas de milímetro: cabe una línea escrita
 LARGO_MIN = 2500
+LARGO_MAX = 200_000  # dos metros: un trazo así está dañado
 TRAZOS_MAX = 4  # un recuadro a mano puede hacerse en cuatro rayas
 PEGADO = 0.92  # parte del recorrido que debe ir junto a un borde
 CUBIERTO = 0.75  # parte de cada lado que debe estar dibujada
@@ -30,10 +31,10 @@ class Seccion:
     huella: str = ""
 
 
-def _es_marco(trazos: Sequence[Trazo]) -> bool:
+def es_marco(trazos: Sequence[Trazo]) -> bool:
     x0, y0, x1, y1 = caja_de(trazos)
     ancho, alto = x1 - x0, y1 - y0
-    if min(ancho, alto) < ALTO_MIN or max(ancho, alto) < LARGO_MIN:
+    if min(ancho, alto) < ALTO_MIN or not LARGO_MIN <= max(ancho, alto) <= LARGO_MAX:
         return False
     margen = max(60.0, 0.06 * min(ancho, alto))
     celdas: list[set[int]] = [set(), set(), set(), set()]
@@ -106,7 +107,7 @@ def separar(trazos: Sequence[Trazo], otros: Sequence[tuple[float, float]] = ()) 
     for n in range(1, TRAZOS_MAX + 1):
         for i in range(len(trazos) - n + 1):
             grupo = tuple(range(i, i + n))
-            if not usados.intersection(grupo) and _es_marco([trazos[k] for k in grupo]):
+            if not usados.intersection(grupo) and es_marco([trazos[k] for k in grupo]):
                 marcos.append(grupo)
                 usados.update(grupo)
     marcos.sort()

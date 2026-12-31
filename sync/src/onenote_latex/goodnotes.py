@@ -19,7 +19,8 @@ import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
-from .tecleado import Aviso, Imagen, Objeto, Parrafo, Parte, Tramo
+from .resaltado import escritos
+from .tecleado import Aviso, Contenido, Imagen, Objeto, Papel, Parrafo, Parte, Tramo
 from .tinta import Trazo
 
 U = 2540 / 132  # una unidad de GoodNotes son 6/11 de punto; aquí todo va en centésimas de milímetro
@@ -28,7 +29,9 @@ FORMA_MAX = 20_000_000  # y de un solo trazo
 PASO = 60.0  # al convertir una curva en puntos
 CLARO = 0.8
 CASI_BLANCO = 0.95
-SOBRE_PDF = "Esta página está escrita sobre un PDF. Aquí solo sale lo escrito a mano"
+
+MARCADOR_MAX = 1500.0  # grosor del fluorescente; un bolígrafo no pasa de 400
+_IMPRESO = re.compile(rb"/Font(?![A-Za-z])|/Subtype\s*/Image(?![A-Za-z])")
 
 Mensaje = dict[int, list]
 Punto = tuple[float, float]
@@ -42,15 +45,8 @@ class ErrorGoodNotes(ValueError):
 class Hoja:
     id: str
     creada: float
-    fondo: str = ""  # el adjunto que hace de papel
+    papel: Papel | None = None
     oscura: bool = False
-
-
-@dataclass(frozen=True)
-class Contenido:
-    trazos: list[Trazo]
-    objetos: tuple[Objeto, ...]
-    marcador: list[Trazo]  # el subrayado fluorescente: se ve en el original, pero no es escritura
 
 
 def _errores(funcion):
@@ -117,15 +113,15 @@ class Cuaderno:
             momento = p.get(10, [0.0])[0]
             creada = momento / 1000 if isinstance(momento, float) and math.isfinite(momento) else 0.0
             oscura = _entero(_sub(papel, 18), 5) == 2
-            self.hojas.append(Hoja(i, max(0.0, min(creada, 4e9)), _texto(papel, 4), oscura))
+            self.hojas.append(Hoja(i, max(0.0, min(creada, 4e9)), _papel(papel), oscura))
 
     @_errores
     def contenido(self, hoja: Hoja) -> Contenido:
         nombre = f"notes/{_siguiente(hoja.id)}"
         if nombre not in self._nombres:
-            return Contenido([], (), [])
+            return Contenido([])
         tinta: list[Trazo] = []
-        marcador: list[Trazo] = []
+        marcador: list[tuple[int, Trazo]] = []  # con cuánta tinta había antes de cada uno
         objetos: list[Objeto] = []
         ficha: Mensaje = {}
         for m in _por_escritura(map(_mensaje, _registros(self._abrir(nombre)))):
@@ -138,7 +134,10 @@ class Cuaderno:
                 continue
             m = _mensaje(cuerpo)
             if clase == 7:
-                (marcador if _entero(m, 5) == 1 else tinta).extend(_trazo(m))
+                if _entero(m, 5) == 1:
+                    marcador += [(len(tinta), t) for t in _trazo(m, MARCADOR_MAX)]
+                else:
+                    tinta += _trazo(m)
             elif clase in (20, 21):
                 tinta += _figura(m) if clase == 21 else []
                 objetos += _tecleado(m, 32 if clase == 21 else 31)
@@ -150,9 +149,17 @@ class Cuaderno:
                 objetos.append(_suelto("Algo de GoodNotes que no se ha podido incluir", tinta))
         oscura = hoja.oscura or _parece_oscura(tinta)
         tinta = [replace(t, color=_para_papel_blanco(t.color, oscura)) for t in tinta]
-        if tinta and self._con_texto(hoja.fondo):
-            objetos.insert(0, Objeto(0.0, -1e6, (Aviso(SOBRE_PDF),)))
-        return Contenido(tinta, tuple(objetos), marcador)
+        papel = hoja.papel if hoja.papel and self._impreso(hoja.papel.adjunto) else None
+        rayas = [t for _, t in marcador]
+        imagenes = [p.caja for o in objetos for p in o.partes if isinstance(p, Imagen) and p.caja]
+        # sobre una hoja impresa no se sabe qué hay debajo: todo se toma por resaltado
+        letra = set() if papel else escritos(rayas, [t for t in tinta if t.visible], imagenes)
+        for k in sorted(letra, reverse=True):  # en su sitio según el orden en que se escribió
+            # un color tan claro no se lee como letra: se oscurece igual que el de un papel negro
+            escrito = replace(rayas[k], color=_para_papel_blanco(rayas[k].color, True))
+            tinta.insert(marcador[k][0], escrito)
+        rayas = [t for k, t in enumerate(rayas) if k not in letra]
+        return Contenido(tinta, tuple(objetos), rayas, papel)
 
     @_errores
     def adjunto(self, id_: str) -> bytes:
@@ -161,12 +168,12 @@ class Cuaderno:
             raise ErrorGoodNotes("Falta un adjunto")
         return self._abrir(nombre)
 
-    def _con_texto(self, fondo: str) -> bool:
-        """El papel de GoodNotes son solo rayas; un PDF importado casi siempre lleva letra."""
+    def _impreso(self, fondo: str) -> bool:
+        """El papel de GoodNotes son solo rayas; un PDF importado lleva letra o es una foto."""
         if f"attachments/{fondo}" not in self._nombres:
             return False
         pdf = self.adjunto(fondo)
-        if b"/Font" in pdf:
+        if _IMPRESO.search(pdf):
             return True
         gastado = 0
         for m in re.finditer(rb"/ObjStm.{0,300}?stream\r?\n", pdf, re.DOTALL):
@@ -176,7 +183,7 @@ class Cuaderno:
             except zlib.error:
                 continue
             gastado += len(trozo)
-            if b"/Font" in trozo:
+            if _IMPRESO.search(trozo):
                 return True
             if gastado > ARCHIVO_MAX:
                 break
@@ -354,7 +361,14 @@ def _valores(b: bytes) -> tuple[str, list]:
     return firma, valores
 
 
-def _trazo(m: Mensaje) -> list[Trazo]:
+def _papel(m: Mensaje) -> Papel | None:
+    ancho, alto = (v * U for v in _punto(_sub(m, 8)))
+    if not (500 < ancho < 1e6 and 500 < alto < 1e6 and 1 <= _entero(m, 5) < 100_000 and _texto(m, 4)):
+        return None
+    return Papel(_texto(m, 4), _entero(m, 5), round(ancho, 1), round(alto, 1))
+
+
+def _trazo(m: Mensaje, grosor_max: float = 400.0) -> list[Trazo]:
     color = _color(_sub(m, 4))
     dx, dy = _punto(_sub(m, 6))  # lo que se ha movido desde que se escribió
     figura = _sub(m, 9)
@@ -362,13 +376,13 @@ def _trazo(m: Mensaje) -> list[Trazo]:
         lineas, grosor = _contorno(figura), _real(figura, 15)
     else:
         lineas, grosor = _recorrido(descomprimir(m[2][-1]))
-    return [t for p in lineas if (t := _hacer([(x + dx, y + dy) for x, y in p], color, grosor))]
+    return [t for p in lineas if (t := _hacer([(x + dx, y + dy) for x, y in p], color, grosor, grosor_max))]
 
 
-def _hacer(puntos: Sequence[Punto], color: str, grosor: float) -> Trazo | None:
+def _hacer(puntos: Sequence[Punto], color: str, grosor: float, grosor_max: float = 400.0) -> Trazo | None:
     """En las unidades del programa. Los valores imposibles se quitan: acaban dentro del LaTeX."""
     buenos = [(round(x * U, 1), round(y * U, 1)) for x, y in puntos if abs(x) < 1e5 and abs(y) < 1e5]
-    return Trazo(tuple(buenos), color, round(min(max(grosor * U, 5.0), 400.0), 1)) if buenos else None
+    return Trazo(tuple(buenos), color, round(min(max(grosor * U, 5.0), grosor_max), 1)) if buenos else None
 
 
 # de cada lápiz, dónde están la x y la y del punto inicial, y las del control y el final de cada curva

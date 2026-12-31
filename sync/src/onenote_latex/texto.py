@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
-from .tecleado import Aviso, Imagen, Parrafo, Parte, Tabla, Tramo
+from .tecleado import Aviso, Imagen, Papel, Parrafo, Parte, Tabla, Tramo
 from .tinta import Caja, Trazo
 
 ANCHO_HOJA = 16.5  # cm; entre los márgenes hay 16,6 y un trazo en el borde de una imagen sobresale algo
@@ -137,31 +137,85 @@ def _tabla(t: Tabla, ancho: float) -> str:
     return rf"\begin{{longtable}}{{{modelo}}}\hline" + "\n" + cuerpo + "\n" + r"\end{longtable}"
 
 
-def lineas_tinta(trazos: Sequence[Trazo], caja: Caja, escala: float) -> str:
-    x0, _, _, y1 = caja
-    lineas = []
+SIN_HOJA = "El PDF sobre el que está escrita esta página no se ha podido incluir"
+CLARO = 0.45  # cuánto color queda en un resaltado: lo de encima se tiene que leer
+
+
+def resaltes(trazos: Sequence[Trazo], caja: Caja, escala: float, transparente: bool = False) -> str:
+    """Las rayas de fluorescente con su grosor. Van debajo de la tinta, o transparentes sobre algo impreso."""
+    if not trazos:
+        return ""
+    x0, y0, x1, y1 = caja
+    m = 0.1
+    fin = f"({(x1 - x0) / 1000 * escala + m:.3f},{(y1 - y0) / 1000 * escala + m:.3f})"
+    lineas = [r"\begin{scope}", rf"\clip (-{m},-{m}) rectangle {fin};"]
     for t in trazos:
-        puntos = [t.puntos[0]]
-        for p in t.puntos[1:-1]:
-            if abs(p[0] - puntos[-1][0]) + abs(p[1] - puntos[-1][1]) >= 25:
-                puntos.append(p)
-        puntos.append(t.puntos[-1])
-        camino = " -- ".join(
-            f"({(x - x0) / 1000 * escala:.3f},{(y1 - y) / 1000 * escala:.3f})" for x, y in puntos
-        )
-        lineas.append(rf"\draw[tinta{t.color[1:]}] {camino};")
-    return "\n".join(lineas)
+        estilo = f"line width={t.grosor / 1000 * escala:.3f}cm,line cap=round,line join=round,"
+        estilo += f"tinta{t.color[1:]},opacity={CLARO}" if transparente else f"marca{t.color[1:]}"
+        lineas.append(rf"\draw[{estilo}] {_camino(t, caja, escala)};")
+    return "\n".join([*lineas, r"\end{scope}", ""])
+
+
+def definir_colores(tintas: Iterable[str], marcas: Iterable[str]) -> str:
+    def claro(c: str) -> str:
+        canales = (int(c[k : k + 2], 16) for k in (1, 3, 5))
+        return "".join(f"{round(255 - (255 - v) * CLARO):02X}" for v in canales)
+
+    marcas = set(marcas)
+    lineas = [rf"\definecolor{{tinta{c[1:]}}}{{HTML}}{{{c[1:]}}}" for c in sorted({*tintas, *marcas})]
+    lineas += [rf"\definecolor{{marca{c[1:]}}}{{HTML}}{{{claro(c)}}}" for c in sorted(marcas)]
+    return "".join(x + "\n" for x in lineas)
+
+
+def _camino(t: Trazo, caja: Caja, escala: float) -> str:
+    x0, _, _, y1 = caja
+    puntos = [t.puntos[0]]
+    for p in t.puntos[1:-1]:
+        if abs(p[0] - puntos[-1][0]) + abs(p[1] - puntos[-1][1]) >= 25:
+            puntos.append(p)
+    puntos.append(t.puntos[-1])
+    return " -- ".join(f"({(x - x0) / 1000 * escala:.3f},{(y1 - y) / 1000 * escala:.3f})" for x, y in puntos)
+
+
+def lineas_tinta(trazos: Sequence[Trazo], caja: Caja, escala: float) -> str:
+    return "\n".join(rf"\draw[tinta{t.color[1:]}] {_camino(t, caja, escala)};" for t in trazos)
+
+
+def hoja_impresa(p: Papel, archivo: str, trazos: Sequence[Trazo], marcas: Sequence[Trazo]) -> str:
+    """La hoja del PDF tal cual, con lo escrito encima. Sin `archivo` es que no se ha podido sacar."""
+    if not archivo:
+        return rf"\noindent\textcolor{{black!60}}{{\textit{{[{SIN_HOJA}]}}}}\par"
+    escala = min(1.0, ANCHO_HOJA / (p.ancho / 1000), ALTO_IMAGEN / (p.alto / 1000))
+    ancho, alto = (f"{v / 1000 * escala:.3f}cm" for v in (p.ancho, p.alto))
+    caja = (0.0, 0.0, p.ancho, p.alto)
+    # la letra, con su grosor: al reducir la hoja, uno fijo la emborrona
+    tinta = "\n".join(
+        rf"\draw[tinta{t.color[1:]},line width={max(t.grosor / 1000 * escala, 0.009):.3f}cm] "
+        rf"{_camino(t, caja, escala)};"
+        for t in trazos
+    )
+    return "\n".join(
+        [
+            r"\noindent\begin{tikzpicture}[line cap=round,line join=round]",
+            rf"\clip (0,0) rectangle ({ancho},{alto});",
+            rf"\node[anchor=south west,inner sep=0pt] at (0,0) "
+            rf"{{\includegraphics[width={ancho},height={alto}]{{{archivo}}}}};",
+            resaltes(marcas, caja, escala, transparente=True) + tinta,
+            r"\end{tikzpicture}\par",
+        ]
+    )
 
 
 def _imagen(i: Imagen, ancho: float) -> str:
     escala = min(1.0, ancho / (i.ancho / 1000), ALTO_IMAGEN / (i.alto / 1000))
     medidas = f"width={i.ancho / 1000 * escala:.3f}cm,height={i.alto / 1000 * escala:.3f}cm"
     foto = rf"\includegraphics[{medidas}]{{{i.archivo}}}"
-    if i.trazos and i.caja:
+    if (i.trazos or i.marcas) and i.caja:
         estilo = "line width=.7pt,line cap=round,line join=round"
         foto = (
             rf"\begin{{tikzpicture}}[{estilo}]\node[anchor=south west,inner sep=0pt] at (0,0) {{{foto}}};"
             + "\n"
+            + resaltes(i.marcas, i.caja, escala, transparente=True)
             + lineas_tinta(i.trazos, i.caja, escala)
             + "\n"
             + r"\end{tikzpicture}"

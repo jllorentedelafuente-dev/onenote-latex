@@ -3,15 +3,16 @@ import json
 import shutil
 
 import pytest
-from cuadernos_inventados import AMARILLO, boligrafo, cuaderno, imagen, texto, tinta, trazo
+from cuadernos_inventados import AMARILLO, boligrafo, cuaderno, imagen, pdf, texto, tinta, trazo
 from notas_inventadas import formula, letra, png, recuadro
 from nube_falsa import Nube
 from test_cola import HOY, SENUELO, Mundo, sin_latex  # noqa: F401
 
-from onenote_latex import cuadernos
+from onenote_latex import cuadernos, documento
 from onenote_latex.almacen import Carpeta, OneDrive
 from onenote_latex.cola import DIA, identificador
 from onenote_latex.graph import ClienteGraph, ErrorGraph
+from onenote_latex.texto import SIN_HOJA
 
 
 def pagina(y=0, distinta=0):
@@ -174,6 +175,40 @@ def test_texto_imagenes_y_fluorescente(tmp_path):
     tex = m.disco.leer(f"{carpeta}/pagina.tex").decode()
     assert "Hola" in tex and "includegraphics" in tex
     assert m.disco.leer(f"{carpeta}/original.svg").count(b'opacity="0.4"') == 1
+
+
+def test_la_hoja_impresa_y_lo_resaltado(tmp_path, monkeypatch):
+    m = Mesa(tmp_path)
+    pedidas = []
+    monkeypatch.setattr(
+        documento, "extraer_hoja", lambda datos, n: (pedidas.append((datos, n)), b"%PDF h")[1]
+    )
+    papel = {"adjuntos": {"PAPEL": pdf("Uno", "Dos")}, "hoja": 2}
+    m.copiar("A", {1: pagina()}, **papel)
+    m.pasar()
+    p = m.titulos()["A"]
+    carpeta = f"paginas/{p['id']}/{p['version']}"
+    assert pedidas == [(papel["adjuntos"]["PAPEL"], 2)]
+    assert m.disco.leer(f"{carpeta}/hoja.pdf") == b"%PDF h"
+    assert "{hoja.pdf}" in m.disco.leer(f"{carpeta}/pagina.tex").decode()
+    # subrayar algo rehace el PDF, pero no se vuelve a leer nada
+    m.leidos.clear()
+    raya = trazo(boligrafo([(300, 1300), (2000, 1300)], 24), AMARILLO, fluorescente=True)
+    m.copiar("A", {1: [*pagina(), raya]}, cambio=2000.0, **papel)
+    m.pasar()
+    m.pasar()
+    p2 = m.titulos()["A"]
+    assert p2["version"] != p["version"] and m.leidos == []
+    assert r"\resalta{marca" in m.disco.leer(f"paginas/{p2['id']}/{p2['version']}/pagina.tex").decode()
+
+
+def test_si_la_hoja_no_se_puede_sacar_se_dice(tmp_path, monkeypatch):
+    m = Mesa(tmp_path)
+    monkeypatch.setattr(documento, "extraer_hoja", lambda datos, n: None)
+    m.copiar("A", {1: pagina()}, adjuntos={"PAPEL": pdf("Uno")})
+    m.pasar()
+    p = m.titulos()["A"]
+    assert SIN_HOJA in m.disco.leer(f"paginas/{p['id']}/{p['version']}/pagina.tex").decode()
 
 
 def test_una_correccion_se_aplica_sin_que_cambie_el_cuaderno(tmp_path):

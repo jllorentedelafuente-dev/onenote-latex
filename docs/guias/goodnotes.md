@@ -24,8 +24,10 @@ cambiado.
 
 - Sale un PDF por página, en la carpeta **GoodNotes**. Lo que recuadres sigue siendo una sección.
 - El papel oscuro pasa a blanco y la tinta blanca, a negra. Los demás colores se conservan.
-- Lo que escribas con el **fluorescente** se ve en el original, pero no se transcribe.
-- Si escribes encima de un PDF, se transcribe tu letra y no el texto impreso. La página lo avisa.
+- Lo que subrayes con el **fluorescente** sale resaltado de su color. Se resalta la fórmula o la línea entera, aunque solo
+  hayas marcado una parte. Si escribes con él en un hueco, se transcribe como la demás tinta, en un tono más oscuro.
+- Si escribes **encima de un PDF**, primero sale la hoja impresa con lo que has escrito encima y, debajo, tu letra en LaTeX.
+  El texto impreso no se transcribe. Una hoja sin nada escrito a mano, solo con fluorescente, no se convierte.
 - Las imágenes giradas y las pegatinas se sustituyen por un aviso.
 - Un cuaderno de más de 250 MB no se lee: divídelo.
 - GoodNotes no borra sus copias. Si borras un cuaderno allí, borra también su archivo en OneDrive y sus páginas pasarán a

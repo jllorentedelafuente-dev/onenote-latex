@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from typing import Protocol
 
@@ -20,7 +20,7 @@ from .graph import ContenidoPagina, ErrorGraph, Respuesta
 from .mejora import Mejora
 from .pagina import Lector, convertir
 from .registro import Mensaje, anotar, codigo
-from .tecleado import Objeto
+from .tecleado import Contenido
 from .tinta import Trazo, caja_de
 from .transcripcion import guardar, recuperar
 
@@ -33,6 +33,8 @@ DURACION = 20 * 60  # pasado este tiempo no se empieza otra página
 
 ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
 ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
+
+HOJA = "hoja.pdf"  # el papel impreso de una página de GoodNotes
 
 
 class OneNote(Protocol):
@@ -103,10 +105,13 @@ def _segundos(fecha: str | None) -> float:
     return datetime.fromisoformat(fecha).timestamp() if fecha else 0.0
 
 
-def _huella(titulo: str, trazos: list[Trazo], objetos: tuple[Objeto, ...]) -> str:
+def _huella(titulo: str, c: Contenido) -> str:
     # el título sale en el PDF: si cambia hay que rehacerlo, aunque no se vuelva a leer nada
-    tinta_ = [(t.color, t.puntos) for t in trazos]
-    datos = json.dumps([titulo, tinta_, tecleado.resumen(objetos)], separators=(",", ":"))
+    tinta_ = [(t.color, t.puntos) for t in c.trazos]
+    todo = [titulo, tinta_, tecleado.resumen(c.objetos)]
+    if c.marcador or c.papel:  # solo si hay: así no cambia la huella de las páginas de antes
+        todo.append(repr((c.marcador, c.papel)))
+    datos = json.dumps(todo, separators=(",", ":"))
     return hashlib.sha256(datos.encode()).hexdigest()[:16]
 
 
@@ -157,7 +162,6 @@ class Sincronizacion:
         self.estado = Estado.de(almacen.leer("estado.json"))
         self._ids: dict[str, str] = {}  # identificador propio -> el de OneNote, que no se guarda
         self._goodnotes = Cuadernos(almacen, self.estado.cuadernos, identificador)
-        self._marcador: dict[str, list[Trazo]] = {}  # lo subrayado con fluorescente
         self._corregidas: dict[str, str] = {}  # versión de las correcciones de cada página
 
     def ejecutar(self) -> None:
@@ -178,9 +182,9 @@ class Sincronizacion:
             if self._reloj() - inicio >= DURACION or convertidas == self._limite or fallos_seguidos == 2:
                 break
             try:
-                trazos, objetos = self._revisar(i)
-                if trazos and self._toca_leer(e.paginas[i]):
-                    self._convertir(i, trazos, objetos)
+                contenido = self._revisar(i)
+                if contenido and self._toca_leer(e.paginas[i]):
+                    self._convertir(i, contenido)
                     convertidas += 1
                 fallos_seguidos = 0
             except LimiteAlcanzado as limite:
@@ -298,20 +302,19 @@ class Sincronizacion:
         al_dia = f.estado in (HECHA, OMITIDA) and f.correcciones == self._corregidas.get(i, "")
         return not al_dia or f.copia != _copia(p.copia.marca, f.titulo)
 
-    def _bajar(self, i: str) -> tuple[list[Trazo], tuple[Objeto, ...]]:
+    def _bajar(self, i: str) -> Contenido:
         if i in self._goodnotes.paginas:
             c = self._goodnotes.contenido(i)
-            self._marcador = {i: c.marcador}
-            return [t for t in c.trazos if t.visible], c.objetos
+            return replace(c, trazos=[t for t in c.trazos if t.visible])
         _, contenido = self._onenote.contenido(self._ids[i])
         trazos = [t for t in tinta.leer(contenido.inkml) if t.visible] if contenido.inkml else []
-        return trazos, tecleado.leer(contenido.html)
+        return Contenido(trazos, tecleado.leer(contenido.html))
 
-    def _revisar(self, i: str) -> tuple[list[Trazo], tuple[Objeto, ...]]:
-        """Descarga la página y anota si ha cambiado. Devuelve su tinta, si toca leerla, y lo tecleado."""
+    def _revisar(self, i: str) -> Contenido | None:
+        """Descarga la página y anota si ha cambiado. La devuelve si toca leerla."""
         f, ahora = self.estado.paginas[i], self._reloj()
-        trazos, objetos = self._bajar(i)
-        huella = _huella(f.titulo, trazos, objetos)
+        contenido = self._bajar(i)
+        huella = _huella(f.titulo, contenido)
         version = _version(huella, self._corregidas.get(i, ""))
         conocida, igual, misma_tinta = bool(f.vista), f.vista == version, _tinta(f.vista) == huella
         f.revisada, f.vista = ahora, version
@@ -321,18 +324,18 @@ class Sincronizacion:
             f.intentos = f.error = 0
             if conocida and not misma_tinta:
                 f.cambio = ahora
-        if not trazos:
+        if not contenido.trazos:
             # si la tinta se ha borrado, el PDF anterior se conserva
             f.estado = HECHA if f.hecha else OMITIDA
-            return [], ()
+            return None
         if version == f.hecha:
             f.estado = HECHA
-            return [], ()
+            return None
         if f.estado != ERROR or not igual:
             f.estado = ESPERANDO
         # si acaba de cambiar o de crearse puede faltar tinta: se lee cuando siga igual la próxima vez
         en_marcha = (conocida and not misma_tinta) or (not conocida and ahora - f.creada < REPOSO)
-        return ([], ()) if en_marcha else (trazos, objetos)
+        return None if en_marcha else contenido
 
     def _toca_leer(self, f: Ficha) -> bool:
         ahora = self._reloj()
@@ -342,7 +345,7 @@ class Sincronizacion:
             return False
         return f.intentos < INTENTOS or ahora - f.ultimo_intento >= DIA
 
-    def _convertir(self, i: str, trazos: list[Trazo], objetos: tuple[Objeto, ...]) -> None:
+    def _convertir(self, i: str, contenido: Contenido) -> None:
         f = self.estado.paginas[i]
         anterior, carpeta = f.hecha, f"paginas/{i}/{f.vista}"
         conocidas, partes = {}, {}
@@ -356,13 +359,17 @@ class Sincronizacion:
         espera = self.estado.espera_hasta
         if self._reloj() < espera and correcciones.por_leer(corregidas).keys() - partes.keys():
             raise LimiteAlcanzado(self.estado.limite, int(espera))  # hay texto separado que leer
-        con_imagenes, imagenes = tecleado.preparar(objetos, self._recurso(i))
-        bloques, secciones = convertir(trazos, self._lector, conocidas, con_imagenes, corregidas, partes)
+        con_imagenes, imagenes = tecleado.preparar(contenido.objetos, self._recurso(i))
+        bloques, secciones = convertir(
+            contenido.trazos, self._lector, conocidas, con_imagenes, corregidas, partes, contenido.marcador
+        )
         # antes que el PDF: si algo falla después, lo leído no se vuelve a pagar
         self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones, partes))
         bloques = documento.sustituir_rotas(bloques)
         fecha = f"{datetime.fromtimestamp(f.creada):%d/%m/%Y}" if f.creada else ""
-        tex = documento.generar(f.titulo, fecha, bloques)
+        impresa, hojas = self._impresa(i, contenido)
+        imagenes |= hojas
+        tex = documento.generar(f.titulo, fecha, bloques, impresa)
         pdf = documento.compilar(tex, imagenes)
         if pdf is None:
             raise RuntimeError("No se ha podido generar el PDF")
@@ -370,7 +377,7 @@ class Sincronizacion:
         for nombre, datos in imagenes.items():  # el .tex las necesita para volver a compilarse
             self._almacen.escribir(f"{carpeta}/{nombre}", datos)
         self._almacen.escribir(f"{carpeta}/pagina.pdf", pdf)
-        self._almacen.escribir(f"{carpeta}/original.svg", original(trazos, self._marcador.get(i)))
+        self._almacen.escribir(f"{carpeta}/original.svg", original(contenido.trazos, contenido.marcador))
         f.correcciones = self._corregidas.get(i, "")
         f.hecha, f.estado, f.error, f.intentos = f.vista, HECHA, 0, 0
         f.dudas = sum(documento.dudoso(e) for b in bloques for r in b.renglones for e in r.elementos)
@@ -379,6 +386,14 @@ class Sincronizacion:
         self._guardar_estado()
         if anterior:
             self._almacen.borrar(f"paginas/{i}/{anterior}")
+
+    def _impresa(self, i: str, c: Contenido) -> tuple[documento.Impresa | None, dict[str, bytes]]:
+        """La hoja de PDF sobre la que se ha escrito, sacada a un archivo propio."""
+        if not c.papel:
+            return None, {}
+        hoja = documento.extraer_hoja(self._goodnotes.adjunto(i, c.papel.adjunto), c.papel.pagina)
+        archivo = HOJA if hoja else ""
+        return documento.Impresa(c.papel, archivo, c.trazos, c.marcador), {HOJA: hoja} if hoja else {}
 
     def _recurso(self, i: str) -> Callable[[str], bytes]:
         if i in self._goodnotes.paginas:

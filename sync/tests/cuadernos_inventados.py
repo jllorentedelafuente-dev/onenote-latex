@@ -139,6 +139,32 @@ def tinta(trazos, c=NEGRO):
     return [trazo(boligrafo(t), c) for t in trazos]
 
 
+def pdf(*hojas, ancho=595, alto=842):
+    """Un PDF con un texto en cada hoja. Una hoja puede ser (texto, giro)."""
+    objetos = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    hijas = []
+    for h in hojas:
+        contenido, giro = h if isinstance(h, tuple) else (h, 0)
+        lineas = (
+            f"BT /F 24 Tf 60 {alto - 90} Td ({contenido}) Tj ET 40 40 {ancho - 80} {alto - 80} re S".encode()
+        )
+        objetos.append(b"<</Length %d>>stream\n%s\nendstream" % (len(lineas), lineas))
+        hijas.append(len(objetos) + 1)
+        objetos.append(
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {ancho} {alto}]/Rotate {giro}"
+            f"/Resources<</Font<</F 3 0 R>>>>/Contents {len(objetos)} 0 R>>".encode()
+        )
+    objetos[1] = f"<</Type/Pages/Count {len(hijas)}/Kids[{' '.join(f'{k} 0 R' for k in hijas)}]>>".encode()
+    salida, sitios = b"%PDF-1.7\n", []
+    for k, o in enumerate(objetos, 1):
+        sitios.append(len(salida))
+        salida += b"%d 0 obj\n%s\nendobj\n" % (k, o)
+    tabla = b"".join(b"%010d 00000 n \n" % s for s in sitios)
+    inicio, n = len(salida), len(objetos) + 1
+    salida += b"xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\n" % (n, tabla, n)
+    return salida + b"startxref\n%d\n%%%%EOF" % inicio
+
+
 def pagina_id(n, nota=False):
     return f"AAAAAAAA-0000-4000-8000-{n * 16 + nota:012X}"
 
@@ -146,7 +172,9 @@ def pagina_id(n, nota=False):
 def cuaderno(paginas, id_="CUADERNO-1", titulo="Apuntes", cambio=1000.0, **opciones):
     """`paginas`: número → elementos, en el orden de lectura. Un elemento borrado va como (elemento,)."""
     adjuntos, oscuro = opciones.get("adjuntos", {}), opciones.get("oscuro", False)
-    papel = {1: id_, 4: "PAPEL", 18: {5: 2 if oscuro else 1}}
+    ancho, alto = opciones.get("medidas", (21000, 29700))
+    papel = {1: id_, 4: "PAPEL", 5: opciones.get("hoja", 1), 8: punto(ancho / U, alto / U)}
+    papel[18] = {5: 2 if oscuro else 1}
     eventos = [m({1: id_, 30: {1: id_, 2: {1: titulo}, 10: 1000.0 * cambio}}), m({1: "P", 2: papel})]
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:

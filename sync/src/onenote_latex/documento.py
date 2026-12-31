@@ -13,8 +13,8 @@ from pathlib import Path
 
 from .arbitraje import partida
 from .parrafos import borde_derecho, empieza_parrafo
-from .tecleado import Imagen, Parte
-from .texto import componer, escapar, lineas_tinta
+from .tecleado import Imagen, Papel, Parte
+from .texto import componer, definir_colores, escapar, hoja_impresa, lineas_tinta, resaltes
 from .tinta import Trazo, caja_de
 
 DUDA = 0.9  # por debajo de esta confianza se marca en el margen
@@ -57,6 +57,7 @@ _PERMITIDOS = set(
 FRASE_LARGA = 6  # palabras; con menos es una nota junto a las fórmulas y no se corta
 _ESPANOL = re.compile("[áéíóúüñçÁÉÍÓÚÜÑ¿¡ºª]")
 _COLOR = re.compile(r"\\textcolor\{(tinta[0-9A-F]{6})\}(?=\s*\{)")
+_ADORNO = re.compile(r"\\textcolor\{\w+\}\{|\\uline\{")
 _SUBRAYADO = re.compile(r"\\underline(?=\s*\{)")
 _FILAS = re.compile(r"\\begin\{(matrix|aligned|array|cases)\}(?:(?!\\begin\{).)*?\\end\{\1\}", re.S)
 _GRANDES = re.compile(r"\\[bB]igg?[lr]?(?![A-Za-z])")
@@ -93,6 +94,18 @@ _PLANTILLA = r"""\documentclass[11pt]{article}
   \ifdim\wd0>\dimexpr\linewidth-\hangindent\relax#1\else\hbox{\let\unidad\relax\margen#1}\fi}
 \newcommand{\margen}{\ifdim\dimexpr\ht0+\dp0\relax>16pt
   \vrule width 0pt height \dimexpr\ht0+3pt\relax depth \dimexpr\dp0+3pt\relax\fi}
+% resaltado: la expresión entera, o cada palabra y el espacio que la sigue, que puede partirse
+\newsavebox{\cajamarca}
+\newcommand{\alturamarca}{height 10pt depth 3.5pt}
+\newcommand{\topemarca}[1]{\textcolor{#1}{\vrule width 5pt \alturamarca}}
+\newcommand{\resalta}[2]{\leavevmode
+  \setbox\cajamarca\hbox{\let\unidad\relax\vrule width 0pt \alturamarca\relax#2}%
+  \ifdim\wd\cajamarca>\dimexpr\linewidth-\hangindent\relax
+    \topemarca{#1}\nobreak\ #2\nobreak\ \topemarca{#1}%
+  \else\hbox{\rlap{\textcolor{#1}{%
+    \vrule width \wd\cajamarca height \ht\cajamarca depth \dp\cajamarca}}\box\cajamarca}\fi}
+\newcommand{\resaltahueco}[1]{\textcolor{#1}{\leaders\vrule \alturamarca
+  \hskip\fontdimen2\font plus\fontdimen3\font minus\fontdimen4\font}}
 \makeatletter
 \newcount\ndudas
 \newcommand{\posduda}[2]{\global\@namedef{duda@#1}{#2}}
@@ -119,6 +132,7 @@ class Elemento:
     # la parte de un dibujo que se copia, medida desde la esquina de su tinta; vacío, entero
     recorte: tuple[float, float, float, float] | None = None
     leer: str = ""  # el usuario ha apartado su dibujo: falta leer esta tinta, y se guarda con este nombre
+    marcas: tuple[Trazo, ...] = ()  # el fluorescente que lo resalta
 
 
 @dataclass(frozen=True)
@@ -133,6 +147,7 @@ class Bloque:
     nombre: str
     renglones: tuple[Renglon, ...] = field(default_factory=tuple)
     anterior: str = ""  # huella de la corrección que tenía antes de cambiar la tinta
+    marca: str = ""  # color con el que se ha resaltado su nombre
 
 
 def formula_valida(latex: str) -> bool:
@@ -361,6 +376,7 @@ def grafico(e: Elemento, ancho_max: float = ANCHO_CM) -> str:
         rf"\begin{{tikzpicture}}[{estilo}]"
         + "\n"
         + (corte if e.recorte and e.tipo == "dibujo" else "")
+        + resaltes(e.marcas, (x0, y0, x1, y1), escala)
         + lineas_tinta(trazos, (x0, y0, x1, y1), escala)
         + "\n"
         + r"\end{tikzpicture}"
@@ -401,21 +417,60 @@ def _componer(e: Elemento) -> str:
     cuerpo = _cuerpo(e)
     if cuerpo is None:
         return grafico(e)
+    if e.marcas:
+        cuerpo = _resaltar(cuerpo, e)
     color = _color(e)
     return cuerpo if color == "#000000" else rf"{{\color{{tinta{color[1:]}}}{cuerpo}}}"
+
+
+def _color_marca(marcas: Sequence[Trazo]) -> str:
+    colores = [t.color for t in marcas]
+    return "marca" + max(colores, key=colores.count)[1:]
+
+
+def _resaltar(cuerpo: str, e: Elemento) -> str:
+    c = _color_marca(e.marcas)
+    if e.tipo == "formula":
+        return SEPARA.join(rf"\resalta{{{c}}}{{{p}}}" for p in cuerpo.split(SEPARA))
+    return rf"\resaltahueco{{{c}}}".join(rf"\resalta{{{c}}}{{{p}}}" for p in _por_palabras(cuerpo))
+
+
+def _por_palabras(latex: str) -> list[str]:
+    """Un texto ya compuesto, palabra a palabra. Lo coloreado y lo subrayado se reparte entre las suyas."""
+    salida, desde, hondo = [], 0, 0
+    for m in re.finditer(r"\\.|[{} ]", latex):
+        if m[0] in "{}":
+            hondo += 1 if m[0] == "{" else -1
+        elif m[0] == " " and not hondo:
+            salida.append(latex[desde : m.start()])
+            desde = m.end()
+    palabras = []
+    for p in filter(None, [*salida, latex[desde:]]):
+        m = _ADORNO.search(p) if " " in p else None
+        fin = _cierre(p, m.end() - 1) if m else None
+        dentro = _por_palabras(p[m.end() : fin]) if m and fin is not None else []
+        if not dentro:
+            palabras.append(p)
+            continue
+        dentro = [m[0] + x + "}" for x in dentro]
+        dentro[0], dentro[-1] = p[: m.start()] + dentro[0], dentro[-1] + p[fin + 1 :]
+        palabras += dentro
+    return palabras
 
 
 def dudoso(e: Elemento) -> bool:
     return e.confianza < DUDA or (e.tipo != "dibujo" and _cuerpo(e) is None)
 
 
-def _colores(bloques: Sequence[Bloque]) -> str:
+def _colores(bloques: Sequence[Bloque], sueltos: Sequence[Trazo] = (), marcas: Sequence[Trazo] = ()) -> str:
     usados = {t.color for b in bloques for r in b.renglones for e in r.elementos for t in e.trazos}
     usados |= {e.color for b in bloques for r in b.renglones for e in r.elementos if e.color}
     partes = [p for b in bloques for r in b.renglones for p in r.tecleado if isinstance(p, Imagen)]
     usados |= {t.color for p in partes for t in p.trazos}
-    usados.add("#000000")
-    return "".join(rf"\definecolor{{tinta{c[1:]}}}{{HTML}}{{{c[1:]}}}" + "\n" for c in sorted(usados))
+    usados |= {"#000000", *(t.color for t in sueltos)}
+    resaltado = {t.color for b in bloques for r in b.renglones for e in r.elementos for t in e.marcas}
+    resaltado |= {t.color for p in partes for t in p.marcas} | {b.marca for b in bloques if b.marca}
+    return definir_colores(usados, resaltado | {t.color for t in marcas})
 
 
 def _juntar(elementos: Sequence[Elemento]) -> str:
@@ -483,14 +538,30 @@ def _parrafos(renglones: Sequence[Renglon]) -> list[Renglon]:
     return salida
 
 
-def generar(titulo: str, fecha: str, bloques: Sequence[Bloque]) -> str:
-    s = [_PLANTILLA, _colores(bloques), r"\begin{document}"]
+@dataclass(frozen=True)
+class Impresa:
+    """La hoja de un PDF sobre la que se ha escrito, y todo lo que lleva encima."""
+
+    papel: Papel
+    archivo: str
+    trazos: Sequence[Trazo] = ()
+    marcas: Sequence[Trazo] = ()
+
+
+def generar(titulo: str, fecha: str, bloques: Sequence[Bloque], impresa: Impresa | None = None) -> str:
+    """Con `impresa`, primero la hoja tal cual y debajo lo escrito, ya en LaTeX."""
+    de_hoja = (impresa.trazos, impresa.marcas) if impresa else ()
+    s = [_PLANTILLA, _colores(bloques, *de_hoja), r"\begin{document}"]
     s.append(rf"{{\centering{{\Large\bfseries {escapar(titulo)}}}\\[3pt]")
     s.append(rf"{{\small {escapar(fecha)}}}\par}}\vspace{{8pt}}")
+    if impresa:
+        s.append(hoja_impresa(impresa.papel, impresa.archivo, impresa.trazos, impresa.marcas))
     for i, b in enumerate(bloques):
-        if i:
+        if i or impresa:
             s.append(r"\separador")
-        s.append(rf"\textbf{{{escapar(b.nombre)}}}\par\nopagebreak\vspace{{-7pt}}")
+        nombre = rf"\textbf{{{escapar(b.nombre)}}}"
+        nombre = rf"\resalta{{marca{b.marca[1:]}}}{{{nombre}}}" if b.marca else nombre
+        s.append(rf"{nombre}\par\nopagebreak\vspace{{-7pt}}")
         en_apartado = False
         for p in _parrafos(b.renglones):
             en_apartado = en_apartado or bool(p.apartado)
@@ -581,3 +652,23 @@ def compilar(tex: str, imagenes: Mapping[str, bytes] | None = None) -> bytes | N
             _pdflatex(tex, Path(d))
         pdf = Path(d) / "pagina.pdf"
         return pdf.read_bytes() if pdf.exists() else None
+
+
+_EXTRAER = r"""\pdfinclusionerrorlevel=0 \pdfhorigin=0pt \pdfvorigin=0pt \pdfcompresslevel=9
+\pdfximage page %d cropbox {impreso.pdf}
+\setbox0\hbox{\pdfrefximage\pdflastximage}
+\pdfpagewidth=\wd0 \pdfpageheight=\dimexpr\ht0+\dp0\relax
+\documentclass{article}\begin{document}\RawShipout\box0 \end{document}
+"""
+
+
+def extraer_hoja(pdf: bytes, pagina: int) -> bytes | None:
+    """Un PDF nuevo solo con esa página: ni el documento final ni OneDrive reciben el archivo ajeno."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        (Path(d) / "impreso.pdf").write_bytes(pdf)
+        try:
+            registro = _pdflatex(_EXTRAER % pagina, Path(d))
+        except subprocess.TimeoutExpired:  # un PDF dañado o preparado para no acabar nunca
+            return None
+        hoja = Path(d) / "pagina.pdf"
+        return hoja.read_bytes() if hoja.exists() and not re.search(r"^!", registro, re.M) else None

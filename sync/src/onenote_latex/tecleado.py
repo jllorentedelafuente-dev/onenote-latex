@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 
 from PIL import Image, ImageColor, ImageOps
@@ -53,6 +53,7 @@ class Imagen:
     origen: tuple[float, float] | None = None  # solo si se sabe con seguridad dónde está
     archivo: str = ""
     trazos: tuple[Trazo, ...] = ()  # lo dibujado encima
+    marcas: tuple[Trazo, ...] = field(default=(), repr=False)  # y lo resaltado con fluorescente
 
     @property
     def caja(self) -> Caja | None:
@@ -67,6 +68,16 @@ class Aviso:
     """Algo que no se puede imprimir: se dice que estaba, en vez de callarlo."""
 
     texto: str
+
+
+@dataclass(frozen=True)
+class Papel:
+    """La hoja impresa sobre la que se ha escrito: una página de un PDF, a la medida de la nota."""
+
+    adjunto: str
+    pagina: int  # desde 1
+    ancho: float  # centésimas de milímetro
+    alto: float
 
 
 Parte = Parrafo | Tabla | Imagen | Aviso
@@ -84,6 +95,16 @@ class Objeto:
         primera = self.partes[0]
         caja = primera.caja if isinstance(primera, Imagen) else None
         return ((caja[0] + caja[2]) / 2, (caja[1] + caja[3]) / 2) if caja else (self.x + 200, self.y + 200)
+
+
+@dataclass(frozen=True)
+class Contenido:
+    """Todo lo que hay en una página."""
+
+    trazos: list[Trazo]
+    objetos: tuple[Objeto, ...] = ()
+    marcador: list[Trazo] = field(default_factory=list)  # fluorescente que resalta: no es escritura
+    papel: Papel | None = None
 
 
 def leer(html: bytes) -> tuple[Objeto, ...]:

@@ -9,8 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .almacen import CUADERNO, Almacen, Copia
-from .goodnotes import Contenido, Cuaderno, ErrorGoodNotes
+from .goodnotes import Cuaderno, ErrorGoodNotes
 from .graph import ErrorGraph
+from .tecleado import Contenido
 
 RAIZ = "GoodNotes"  # la carpeta de la app donde salen
 BYTES_MAX = 250_000_000

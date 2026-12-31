@@ -11,6 +11,7 @@ from .documento import Bloque, Elemento, Renglon
 from .hojas import Pieza
 from .lector_claude import FORMULA, FRASE, Ejercicio, Leida
 from .recuadros import dentro
+from .resaltado import resaltar, sobre_imagenes
 from .tachones import limpiar
 from .tecleado import Imagen, Objeto
 from .tinta import Trazo, caja_de
@@ -28,16 +29,18 @@ def convertir(
     objetos: Sequence[Objeto] = (),
     corregidas: Mapping[str, Bloque] | None = None,
     partes: dict[str, Bloque] | None = None,
+    marcador: Sequence[Trazo] = (),
 ) -> tuple[list[Bloque], dict[str, Bloque]]:
     """Las secciones en orden, y las mismas por su huella para no volver a leerlas si no cambian.
 
     `objetos` es lo tecleado y las imágenes: se copia en su sitio sin pasar por el lector.
     `corregidas` son los recuadros revisados por el usuario: no se vuelven a leer.
+    `marcador` es el fluorescente: resalta lo que tiene debajo, sin pasar por el lector.
     `partes` es lo ya leído del texto que separó de un dibujo: aquí se completa y se quita lo que sobre.
     """
     conocidas, corregidas = conocidas or {}, corregidas or {}
     partes = {} if partes is None else partes
-    visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos)
+    visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos, marcador)
     secciones = recuadros.separar(visibles, [o.punto for o in objetos])
     nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
     presentes = {s.huella for s in secciones}
@@ -71,7 +74,8 @@ def convertir(
         # lo que no está en ningún recuadro va en la última sección, la de lo escrito fuera
         suyos = [o for o in objetos if con_borde.get(o, len(secciones) - 1) == i]
         bloques.append(replace(bloque, nombre=nombre, renglones=_intercalar(bloque.renglones, suyos)))
-    return bloques, por_huella
+    de_cada_una = [[visibles[i] for i in s.trazos] for s in secciones]
+    return resaltar(bloques, marcador, de_cada_una), por_huella
 
 
 def _recolocar(bloque: Bloque, trazos: Sequence[Trazo]) -> Bloque:
@@ -92,7 +96,9 @@ def _recolocar(bloque: Bloque, trazos: Sequence[Trazo]) -> Bloque:
     return replace(bloque, renglones=tuple(filas))
 
 
-def _dibujado_encima(trazos: Sequence[Trazo], objetos: Sequence[Objeto]) -> tuple[list[Trazo], list[Objeto]]:
+def _dibujado_encima(
+    trazos: Sequence[Trazo], objetos: Sequence[Objeto], marcador: Sequence[Trazo] = ()
+) -> tuple[list[Trazo], list[Objeto]]:
     """La tinta que cae entera dentro de una imagen se queda dibujada sobre ella: leerla la separaría."""
     quedan = list(trazos)
     salida = []
@@ -102,7 +108,7 @@ def _dibujado_encima(trazos: Sequence[Trazo], objetos: Sequence[Objeto]) -> tupl
             if isinstance(p, Imagen) and p.caja:
                 encima = [t for t in quedan if dentro(t.caja[:2], p.caja) and dentro(t.caja[2:], p.caja)]
                 quedan = [t for t in quedan if t not in encima]
-                p = replace(p, trazos=tuple(encima))
+                p = replace(p, trazos=tuple(encima), marcas=sobre_imagenes(marcador, p.caja))
             partes.append(p)
         salida.append(replace(o, partes=tuple(partes)))
     return quedan, salida
