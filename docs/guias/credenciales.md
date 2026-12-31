@@ -47,13 +47,13 @@ pero **solo el paso 2 lo anula** si alguien lo hubiera copiado.
    ```
 
 2. Anular en el origen:
-   - **Microsoft:** <https://account.live.com/consent/Manage> › `Apuntes` › quitar el acceso.
+   - **Microsoft:** <https://microsoft.com/consent> › `Apuntes` › quitar el acceso.
    - **Claude:** en los ajustes de claude.ai, busca las autorizaciones de **Claude Code** y revoca la credencial. Si no
      aparece, cierra la sesión en todos los dispositivos y pide a soporte que la anule.
    - **GitHub:** **Settings** › **Developer settings** › **Fine-grained tokens** › **Revoke**.
 
 3. En el iPad, cierra la sesión de la app: borra lo que tuviera guardado.
 
-Los menús del paso 2 pueden haber cambiado: aún no se han probado con una credencial real.
+El de Microsoft está probado (2026-12-31). Los menús de Claude y GitHub pueden haber cambiado.
 
 Los apuntes y los PDF siguen en tu OneDrive. Para volver a empezar, crea las credenciales otra vez.
