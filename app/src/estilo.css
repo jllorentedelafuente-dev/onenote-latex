@@ -265,7 +265,7 @@ details .seccion { width: calc(100% - 14px); }
 .recuadro-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .papel { background: #fff; border-radius: 8px; padding: 6px; overflow: auto; border: 1px solid var(--linea); }
 .recuadro .papel { position: sticky; top: 0; max-height: 70vh; }
-.tinta { display: block; max-width: 100%; height: auto; margin: auto; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.tinta { display: block; max-width: 100%; height: auto; margin: auto; background: #fff; border-radius: 6px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .expresion {
   width: 100%;
   display: flex;
@@ -358,7 +358,7 @@ dd { text-align: right; font-variant-numeric: tabular-nums; }
 .recorte-pie { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
 .recorte-pie .enlace { flex: none; }
 .vista-previa .tinta { max-height: 24vh; margin: 0; }
-.expresion .tinta { max-height: 160px; margin: 0; background: #fff; border-radius: 6px; }
+.expresion .tinta { max-height: 160px; margin: 0; }
 .campo { display: grid; gap: 4px; }
 .campo label { color: var(--suave); font-size: 0.82rem; }
 textarea {
