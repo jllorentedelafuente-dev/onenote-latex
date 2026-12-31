@@ -310,6 +310,24 @@ dd { text-align: right; font-variant-numeric: tabular-nums; }
 .alternativa { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .alternativa > div { display: grid; min-width: 0; }
 .editor .segmentos button { flex: 1; }
+.version-nueva {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 18px;
+  border-radius: 14px;
+  background: #1c2333;
+  color: #fff;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
+}
+.version-nueva button { flex: none; padding: 0 16px; background: #fff; color: #1c2333; font-weight: 600; }
 .teclas { display: flex; flex-wrap: wrap; gap: 6px; }
 .teclas button { min-width: 48px; padding: 0 10px; background: var(--elegido); font-size: 1.05rem; }
 .ayuda p { font-size: 0.9rem; }

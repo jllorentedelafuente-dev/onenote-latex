@@ -29,3 +29,6 @@ corriges una página, créalo otra vez.
 **Lo que borras en OneNote** pasa a **Eliminados** y no se borra solo.
 
 ¿Un aviso? Mira [mantenimiento.md](mantenimiento.md). ¿Algo sospechoso? [credenciales.md](credenciales.md).
+
+**Actualizar la app.** Cuando hay una versión nueva sale un aviso abajo: pulsa **Actualizar**. Si no sale, cierra la app del todo
+deslizándola hacia arriba en el selector de apps y ábrela dos veces.

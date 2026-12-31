@@ -222,7 +222,7 @@ export function editar(
   const comprobar = async () => {
     const yo = ++turno;
     segmentos.replaceChildren(
-      ...TIPOS.filter(([valor]) => valor !== "mixto" || e.trazos.length > 1).map(([valor, nombre]) =>
+      ...TIPOS.map(([valor, nombre]) =>
         h(
           "button",
           { type: "button", "aria-pressed": String(tipo === valor), onclick: () => elegir(valor) },
