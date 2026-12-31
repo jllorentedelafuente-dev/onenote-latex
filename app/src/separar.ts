@@ -37,12 +37,18 @@ export function marcoInicial(trazos: Trazo[]): Recorte | null {
   ];
 }
 
-export function separar(e: Elemento, marco: Recorte | null, texto: string): Elemento[] {
+/** Sin `texto`, lo lee la siguiente sincronización. */
+export function separar(e: Elemento, marco: Recorte | null, texto: string | null): Elemento[] {
   const partes = repartir(e.trazos, marco);
   const separado = e.separado ?? new Date().toISOString();
-  const escrito = { ...corregir(e, "frase", texto), trazos: partes.texto, separado };
-  const dibujo = { ...corregir({ ...e, color: "" }, "dibujo", "", null), trazos: partes.dibujo, separado };
+  const escrito: Elemento = { ...corregir(e, "frase", texto ?? ""), trazos: partes.texto, separado };
+  if (texto === null) {
+    Object.assign(escrito, { confianza: 0, revisado: false, leer: crypto.randomUUID(), original: e.original ?? e });
+    delete escrito.antes;
+  }
+  const dibujo: Elemento = { ...corregir({ ...e, color: "" }, "dibujo", "", null), trazos: partes.dibujo, separado };
   delete dibujo.antes;
+  delete dibujo.original;
   // en el orden en que se leen: de izquierda a derecha si están a la misma altura; si no, de arriba abajo
   const [t, d] = [limites(partes.texto), limites(partes.dibujo)];
   const alLado = Math.min(t[3], d[3]) - Math.max(t[1], d[1]) > Math.min(t[3] - t[1], d[3] - d[1]) / 2;
@@ -50,13 +56,15 @@ export function separar(e: Elemento, marco: Recorte | null, texto: string): Elem
   return d[eje] + d[eje + 2]! < t[eje] + t[eje + 2]! ? [dibujo, escrito] : [escrito, dibujo];
 }
 
-/** Deshace la separación: vuelve a ser una expresión, con el texto que tuviera su parte escrita. */
+/** Deshace la separación: vuelve a ser la expresión que era, con el texto que se haya escrito a mano. */
 export function juntar(elementos: Elemento[], separado: string): Elemento[] {
   const partes = elementos.filter((e) => e.separado === separado);
   const base = partes.find((e) => e.tipo !== "dibujo") ?? partes[0];
   if (!base) return elementos;
-  const entera: Elemento = { ...base, trazos: partes.flatMap((e) => e.trazos), recorte: null };
-  delete entera.separado;
+  // si se separó más de una vez, la primera es la que lo tiene todo
+  const antes = partes.flatMap((e) => e.original ?? []).sort((a, b) => b.trazos.length - a.trazos.length)[0];
+  const entera: Elemento = antes ?? { ...base, trazos: partes.flatMap((e) => e.trazos), recorte: null };
+  if (!antes) delete entera.separado;
   const primera = elementos.indexOf(partes[0]!);
   return elementos.flatMap((e, i) => (i === primera ? [entera] : partes.includes(e) ? [] : [e]));
 }

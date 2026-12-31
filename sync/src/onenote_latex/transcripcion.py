@@ -13,10 +13,19 @@ from .tinta import Trazo
 FORMATO = 1
 TIPOS = ("formula", "frase", "dibujo")
 _COLOR = re.compile("#[0-9A-F]{6}")
+_NOMBRE = re.compile(r"[0-9a-f-]{8,40}")
 
 
-def guardar(secciones: Mapping[str, Bloque]) -> bytes:
-    datos = {
+def guardar(secciones: Mapping[str, Bloque], partes: Mapping[str, Bloque] | None = None) -> bytes:
+    """`partes` es lo leído de las expresiones que el usuario separó de su dibujo."""
+    todo = {"formato": FORMATO, "secciones": _datos(secciones)}
+    if partes:
+        todo["partes"] = _datos(partes)
+    return json.dumps(todo, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _datos(secciones: Mapping[str, Bloque]) -> dict:
+    return {
         huella: {
             "nombre": b.nombre,
             "anterior": b.anterior,
@@ -44,18 +53,15 @@ def guardar(secciones: Mapping[str, Bloque]) -> bytes:
         }
         for huella, b in secciones.items()
     }
-    return json.dumps(
-        {"formato": FORMATO, "secciones": datos}, ensure_ascii=False, separators=(",", ":")
-    ).encode()
 
 
-def recuperar(datos: bytes | None) -> dict[str, Bloque]:
+def recuperar(datos: bytes | None, cual: str = "secciones") -> dict[str, Bloque]:
     """Vacío si no hay nada o es de otro formato: entonces se vuelve a leer."""
     try:
         guardado = json.loads(datos or b"{}")
         if guardado.get("formato") != FORMATO:
             return {}
-        return {huella: bloque(b) for huella, b in guardado["secciones"].items()}
+        return {huella: bloque(b) for huella, b in guardado.get(cual, {}).items()}
     except (ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -94,4 +100,9 @@ def elemento(e: dict) -> Elemento:
     color = _color(e["color"]) if e["color"] else ""
     revisado = e.get("revisado") is True
     recorte = _recorte(e.get("recorte"))
-    return Elemento(e["tipo"], e["texto"], float(e["confianza"]), trazos, e["otra"], color, revisado, recorte)
+    leer = e.get("leer") or ""
+    if leer and not _NOMBRE.fullmatch(leer):
+        raise ValueError("Nombre no admitido")
+    return Elemento(
+        e["tipo"], e["texto"], float(e["confianza"]), trazos, e["otra"], color, revisado, recorte, leer
+    )

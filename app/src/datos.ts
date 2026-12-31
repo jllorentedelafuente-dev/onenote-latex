@@ -50,6 +50,10 @@ export interface Elemento {
   recorte?: Recorte | null;
   /** Las partes de una misma expresión separada comparten esta marca, para poder juntarlas otra vez. */
   separado?: string;
+  /** Texto apartado de su dibujo que nadie ha escrito: lo lee la sincronización y lo guarda con este nombre. */
+  leer?: string;
+  /** La expresión tal como estaba antes de separarla. */
+  original?: Elemento;
   trazos: Trazo[];
 }
 
@@ -140,14 +144,22 @@ export function esCorrecciones(x: unknown): x is Correcciones {
   return !!c && c.formato === 1 && typeof c.recuadros === "object" && c.recuadros !== null;
 }
 
-/** El recuadro tal como quedará: lo corregido manda sobre lo leído. */
-export function vigente(huella: string, leido: Recuadro, c: Correcciones): Recuadro {
-  return c.recuadros[huella] ?? leido;
+/** El recuadro tal como quedará: lo corregido manda sobre lo leído. `partes` es lo leído del texto separado de su dibujo. */
+export function vigente(huella: string, leido: Recuadro, c: Correcciones, partes: Record<string, Recuadro> = {}): Recuadro {
+  const corregido = c.recuadros[huella];
+  if (!corregido?.renglones.some((f) => f.elementos.some((e) => e.leer && partes[e.leer]))) return corregido ?? leido;
+  const poner = (e: Elemento): Elemento[] => {
+    const leidos = e.leer && partes[e.leer]?.renglones.flatMap((f) => f.elementos);
+    if (!leidos) return [e];
+    return leidos.map((x, i) => ({ ...x, separado: e.separado, ...(i ? {} : { original: e.original }) }));
+  };
+  return { ...corregido, renglones: corregido.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap(poner) })) };
 }
 
 export function corregir(e: Elemento, tipo: Tipo, texto: string, recorte = e.recorte): Elemento {
   const nuevo: Elemento = { ...e, tipo, texto, confianza: 1, otra: "", revisado: true, recorte: (tipo === "dibujo" && recorte) || null };
   // lo que se leyó mal dice qué símbolos conviene enseñar al lector
+  delete nuevo.leer;
   if (texto !== e.texto && e.texto) nuevo.antes = e.antes ?? e.texto;
   return nuevo;
 }

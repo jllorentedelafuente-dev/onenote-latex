@@ -29,9 +29,11 @@ const TIPOS: [Modo, string][] = [
 
 const elementos = (r: Recuadro) => r.renglones.flatMap((f) => f.elementos);
 
-function lectura(e: Pick<Elemento, "tipo" | "texto" | "trazos" | "recorte">, alDibujar = () => {}): HTMLElement {
+function lectura(e: Pick<Elemento, "tipo" | "texto" | "trazos" | "recorte" | "leer">, alDibujar = () => {}): HTMLElement {
   const sitio = h("span", { class: "lectura" });
-  if (e.tipo === "dibujo") {
+  if (e.leer) {
+    sitio.append(tinta(e.trazos, "Texto que se leerá solo"));
+  } else if (e.tipo === "dibujo") {
     sitio.append(tinta(e.trazos, "Dibujo: se copia tal cual", e.recorte));
   } else {
     dibujar(sitio, e.tipo, e.texto)
@@ -41,13 +43,13 @@ function lectura(e: Pick<Elemento, "tipo" | "texto" | "trazos" | "recorte">, alD
   return sitio;
 }
 
-export function revision(leidos: Record<string, Recuadro>, correcciones: Correcciones, guardar: Guardar): HTMLElement {
+export function revision(leidos: Record<string, Recuadro>, correcciones: Correcciones, guardar: Guardar, partes?: Record<string, Recuadro>): HTMLElement {
   const raiz = h("div", { class: "revision", tabindex: "0", role: "region", "aria-label": "Revisión" });
   let soloDudas = true;
 
   const pintar = () => {
     const arriba = raiz.scrollTop;
-    const recuadros = Object.entries(leidos).map(([huella, r]) => [huella, vigente(huella, r, correcciones)] as const);
+    const recuadros = Object.entries(leidos).map(([huella, r]) => [huella, vigente(huella, r, correcciones, partes)] as const);
     const dudas = recuadros.flatMap(([, r]) => elementos(r)).filter(dudoso).length;
     const cambiados = recuadros.filter(([, r]) => r.anterior).length;
     const quedan = dudas + cambiados;
@@ -128,7 +130,7 @@ export function revision(leidos: Record<string, Recuadro>, correcciones: Correcc
           { class: "expresiones" },
           ...r.renglones.flatMap((f, fila) =>
             f.elementos.map((e, k) => {
-              const estado = dudoso(e) ? "Duda" : e.revisado ? "Revisada" : "";
+              const estado = e.leer ? "Se leerá solo" : dudoso(e) ? "Duda" : e.revisado ? "Revisada" : "";
               return h(
                 "li",
                 {},
@@ -178,6 +180,7 @@ export function editar(
 ): void {
   let tipo: Modo = e.tipo;
   let turno = 0;
+  let aMano = false; // en «Texto y dibujo», quien quiera puede escribir el texto en vez de esperar a que se lea
   const vista = h("div", { class: "vista-previa", "aria-live": "polite" });
   // la otra lectura y lo que se va a guardar, para señalar en rojo en qué no coinciden
   let deLaOtra: ReturnType<typeof piezas> = [];
@@ -201,13 +204,14 @@ export function editar(
   const editor = h("div", { class: "campo" }, h("label", { for: "latex" }, "LaTeX"), teclas(caja, () => tipo === "frase" || tipo === "mixto"), caja);
   const segmentos = h("div", { class: "segmentos", role: "group", "aria-label": "Qué es" });
   const ayuda = h("div", { class: "ayuda" });
+  const pedirlo = boton("", () => ((aMano = !aMano), void comprobar()), "enlace");
   const original = h("div", { class: "papel" }, tinta(e.trazos, "Tinta original"));
   const recorte = recortar(e.trazos, e.recorte, () => void comprobar());
   const marco = recortar(
     e.trazos,
     marcoInicial(e.trazos),
     () => void comprobar(),
-    "Encierra el dibujo con el marco: se copiará tal cual. Lo de fuera saldrá como el texto que pongas abajo.",
+    "Encierra el dibujo con el marco: se copiará tal cual. El texto que quede fuera se leerá solo.",
     false,
   );
   // en un texto las fórmulas van entre signos $; al cambiar de modo no hay que escribirlos ni quitarlos a mano
@@ -230,14 +234,17 @@ export function editar(
         ),
       ),
     );
-    editor.hidden = tipo === "dibujo";
+    const solo = tipo === "mixto" && !aMano;
+    editor.hidden = tipo === "dibujo" || solo;
+    pedirlo.hidden = tipo !== "mixto";
+    pedirlo.textContent = aMano ? "Mejor que se lea solo" : "Prefiero escribir yo el texto";
     editor.firstElementChild!.textContent = tipo === "frase" || tipo === "mixto" ? "Texto, con las fórmulas entre signos $" : "LaTeX";
     original.hidden = tipo === "dibujo" || tipo === "mixto";
     marco.elemento.hidden = tipo !== "mixto";
     recorte.elemento.hidden = tipo !== "dibujo";
     const igual = tipo === "dibujo" ? String(recorte.valor() ?? "") === String(e.recorte ?? "") : caja.value === e.texto;
     aceptar.textContent = tipo === e.tipo && igual ? "Está bien así" : "Guardar";
-    ayuda.replaceChildren(...(tipo === "dibujo" ? [] : barraInvertida(caja)));
+    ayuda.replaceChildren(...(tipo === "dibujo" || solo ? [] : barraInvertida(caja)));
     error.textContent = "";
     aceptar.disabled = false;
     if (tipo === "dibujo") return vista.replaceChildren(tinta(e.trazos, "Así quedará el dibujo", recorte.valor()));
@@ -246,6 +253,14 @@ export function editar(
       const partes = tipo === "mixto" ? repartir(e.trazos, marco.valor()) : null;
       if (partes && !partes.dibujo.length) throw new LatexNoValido("Dentro del marco no hay nada: ponlo alrededor del dibujo.");
       if (partes && !partes.texto.length) throw new LatexNoValido("Todo ha quedado dentro del marco. Si es solo un dibujo, elige «Dibujo».");
+      if (partes && solo) {
+        return vista.replaceChildren(
+          h("small", {}, "Este texto se leerá en la próxima sincronización:"),
+          tinta(partes.texto, "Texto que se leerá solo"),
+          h("small", {}, "Y este dibujo se copiará tal cual:"),
+          tinta(partes.dibujo, "Así quedará el dibujo"),
+        );
+      }
       await dibujar(nueva, tipo === "formula" ? "formula" : "frase", caja.value);
       if (yo !== turno) return;
       if (partes) return vista.replaceChildren(nueva, tinta(partes.dibujo, "Así quedará el dibujo"));
@@ -276,7 +291,7 @@ export function editar(
             const texto = caja.value.trim();
             await guardar(
               tipo === "mixto"
-                ? separar(e, marco.valor(), texto)
+                ? separar(e, marco.valor(), aMano ? texto : null)
                 : [corregir(e, tipo, tipo === "dibujo" ? "" : texto, recorte.valor())],
             );
             ventana.close();
@@ -298,6 +313,7 @@ export function editar(
       segmentos,
       recorte.elemento,
       marco.elemento,
+      pedirlo,
       editor,
       ayuda,
       h("small", {}, "Así quedará"),

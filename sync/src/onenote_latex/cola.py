@@ -301,17 +301,21 @@ class Sincronizacion:
     def _convertir(self, i: str, trazos: list[Trazo], objetos: tuple[Objeto, ...]) -> None:
         f = self.estado.paginas[i]
         anterior, carpeta = f.hecha, f"paginas/{i}/{f.vista}"
-        conocidas = (
-            recuperar(self._almacen.leer(f"paginas/{i}/{anterior}/transcripcion.json")) if anterior else {}
-        )
-        conocidas |= recuperar(self._almacen.leer(f"{carpeta}/transcripcion.json"))
+        conocidas, partes = {}, {}
+        for version in filter(None, (anterior, f.vista)):
+            guardada = self._almacen.leer(f"paginas/{i}/{version}/transcripcion.json")
+            conocidas |= recuperar(guardada)
+            partes |= recuperar(guardada, "partes")
         corregidas = correcciones.recuperar(
             self._almacen.leer(f"correcciones/{i}.json") if i in self._corregidas else None
         )
+        espera = self.estado.espera_hasta
+        if self._reloj() < espera and correcciones.por_leer(corregidas).keys() - partes.keys():
+            raise LimiteAlcanzado(self.estado.limite, int(espera))  # hay texto separado que leer
         con_imagenes, imagenes = tecleado.preparar(objetos, self._onenote.recurso)
-        bloques, secciones = convertir(trazos, self._lector, conocidas, con_imagenes, corregidas)
+        bloques, secciones = convertir(trazos, self._lector, conocidas, con_imagenes, corregidas, partes)
         # antes que el PDF: si algo falla después, lo leído no se vuelve a pagar
-        self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones))
+        self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones, partes))
         bloques = documento.sustituir_rotas(bloques)
         fecha = f"{datetime.fromtimestamp(f.creada):%d/%m/%Y}" if f.creada else ""
         tex = documento.generar(f.titulo, fecha, bloques)

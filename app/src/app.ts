@@ -548,7 +548,11 @@ class Biblioteca {
 
   private async prepararRevision(p: Pagina): Promise<HTMLElement> {
     const [leida, correcciones] = await Promise.all([this.archivo(p, "transcripcion.json"), this.correcciones(p)]);
-    const { formato, secciones } = deJson<{ formato: number; secciones: Record<string, Recuadro> }>(leida);
+    const { formato, secciones, partes } = deJson<{
+      formato: number;
+      secciones: Record<string, Recuadro>;
+      partes?: Record<string, Recuadro>;
+    }>(leida);
     if (formato !== 1) throw new Error("Esta página se guardó con otro formato y no se puede revisar.");
     const conTinta = Object.entries(secciones).filter(([, r]) => r.renglones.length);
     return revision(Object.fromEntries(conTinta), correcciones, async (huella, r) => {
@@ -562,7 +566,7 @@ class Biblioteca {
       }
       this.versiones[p.id] = "recién guardada";
       this.pintarLista();
-    });
+    }, partes);
   }
 
   private async correcciones(p: Pagina): Promise<Correcciones> {

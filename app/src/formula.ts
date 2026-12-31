@@ -56,6 +56,7 @@ function problemaDeFormula(latex: string): string {
 
 /** La misma regla que marca las dudas en el margen del PDF. */
 export function dudoso(e: Elemento): boolean {
+  if (e.leer) return false; // todavía no hay nada que revisar
   return e.confianza < 0.9 || problema(e.tipo, e.texto) !== "";
 }
 

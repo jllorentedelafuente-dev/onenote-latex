@@ -42,6 +42,34 @@ def _cambiar(b: Bloque, cambio) -> Bloque:
     return replace(b, renglones=tuple(filas))
 
 
+def por_leer(corregidas: Mapping[str, Bloque]) -> dict[str, Elemento]:
+    """El texto que el usuario separó de un dibujo sin escribirlo él."""
+    return {
+        e.leer: e
+        for b in corregidas.values()
+        for r in b.renglones
+        for e in r.elementos
+        if e.leer and e.trazos
+    }
+
+
+def completar(corregidas: Mapping[str, Bloque], partes: Mapping[str, Bloque]) -> dict[str, Bloque]:
+    """Pone lo leído donde estaba la tinta sin leer."""
+
+    def leidos(e: Elemento) -> tuple[Elemento, ...]:
+        return tuple(x for r in partes[e.leer].renglones for x in r.elementos) if e.leer in partes else (e,)
+
+    return {
+        h: replace(
+            b,
+            renglones=tuple(
+                replace(r, elementos=tuple(x for e in r.elementos for x in leidos(e))) for r in b.renglones
+            ),
+        )
+        for h, b in corregidas.items()
+    }
+
+
 def relacionar(secciones: Mapping[str, Bloque], corregidas: Mapping[str, Bloque]) -> dict[str, Bloque]:
     """Señala los recuadros que se corrigieron y después han cambiado, para que se revisen otra vez.
 

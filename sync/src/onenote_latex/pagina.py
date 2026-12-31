@@ -9,7 +9,7 @@ from . import correcciones, recuadros, renglones
 from .contenido import altura_letra, es_dibujo, separar_apartado, separar_nombre
 from .documento import Bloque, Elemento, Renglon
 from .hojas import Pieza
-from .lector_claude import FORMULA, Ejercicio, Leida
+from .lector_claude import FORMULA, FRASE, Ejercicio, Leida
 from .recuadros import dentro
 from .tachones import limpiar
 from .tecleado import Imagen, Objeto
@@ -27,18 +27,30 @@ def convertir(
     conocidas: Mapping[str, Bloque] | None = None,
     objetos: Sequence[Objeto] = (),
     corregidas: Mapping[str, Bloque] | None = None,
+    partes: dict[str, Bloque] | None = None,
 ) -> tuple[list[Bloque], dict[str, Bloque]]:
     """Las secciones en orden, y las mismas por su huella para no volver a leerlas si no cambian.
 
     `objetos` es lo tecleado y las imágenes: se copia en su sitio sin pasar por el lector.
     `corregidas` son los recuadros revisados por el usuario: no se vuelven a leer.
+    `partes` es lo ya leído del texto que separó de un dibujo: aquí se completa y se quita lo que sobre.
     """
     conocidas, corregidas = conocidas or {}, corregidas or {}
+    partes = {} if partes is None else partes
     visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos)
     secciones = recuadros.separar(visibles, [o.punto for o in objetos])
     nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
-    leidas = leer([trocear([visibles[i] for i in s.trazos]) for s in nuevas]) if nuevas else []
-    recien = {s.huella: _montar(filas) for s, filas in zip(nuevas, leidas, strict=True)}
+    presentes = {s.huella for s in secciones}
+    sueltas = correcciones.por_leer({h: b for h, b in corregidas.items() if h in presentes})
+    for sobra in partes.keys() - sueltas.keys():
+        del partes[sobra]
+    faltan = {k: e for k, e in sueltas.items() if k not in partes}
+    trozos = [trocear([visibles[i] for i in s.trazos]) for s in nuevas]
+    trozos += [trocear(e.trazos) for e in faltan.values()]
+    leidas = leer(trozos) if trozos else []
+    recien = {s.huella: _montar(filas) for s, filas in zip(nuevas, leidas[: len(nuevas)], strict=True)}
+    partes |= {k: _montar_parte(filas) for k, filas in zip(faltan, leidas[len(nuevas) :], strict=True)}
+    corregidas = correcciones.completar(corregidas, partes)
     todas = {**corregidas, **conocidas, **recien}
     por_huella = {
         s.huella: _recolocar(todas[s.huella], [visibles[i] for i in s.trazos]) for s in secciones if s.trazos
@@ -161,7 +173,7 @@ def _montar(filas: Sequence[Sequence[Leida]]) -> Bloque:
         apartado = ""
         for j, leida in enumerate(fila):
             if leida.texto is None:
-                elementos.append(Elemento(FORMULA, confianza=0.0, trazos=leida.trazos))
+                elementos.append(_elemento(leida))
                 continue
             texto = leida.texto.texto
             if j == k == 0:
@@ -172,10 +184,33 @@ def _montar(filas: Sequence[Sequence[Leida]]) -> Bloque:
                 apartado, texto = separar_apartado(texto)
                 if apartado and not texto:
                     continue
-            confianza = 1.0 if leida.segura else EN_DUDA
-            elementos.append(
-                Elemento(leida.texto.tipo, texto, confianza, leida.trazos, leida.otra, leida.color)
-            )
+            elementos.append(replace(_elemento(leida), texto=texto))
         if elementos or apartado:
             salida.append(Renglon(tuple(elementos), apartado))
     return Bloque(nombre, tuple(salida))
+
+
+def _elemento(leida: Leida) -> Elemento:
+    if leida.texto is None:
+        return Elemento(FORMULA, confianza=0.0, trazos=leida.trazos)
+    confianza = 1.0 if leida.segura else EN_DUDA
+    return Elemento(leida.texto.tipo, leida.texto.texto, confianza, leida.trazos, leida.otra, leida.color)
+
+
+def _montar_parte(filas: Sequence[Sequence[Leida]]) -> Bloque:
+    """Lo que acompañaba a un dibujo. Era una sola expresión: un texto en varias líneas sigue siendo uno."""
+    salida: list[Elemento] = []
+    for e in (_elemento(leida) for fila in filas for leida in fila):
+        antes = salida[-1] if salida else None
+        if antes and antes.tipo == e.tipo == FRASE and antes.color == e.color:
+            otra = f"{antes.otra or antes.texto} {e.otra or e.texto}" if antes.otra or e.otra else ""
+            salida[-1] = replace(
+                antes,
+                texto=f"{antes.texto} {e.texto}",
+                confianza=min(antes.confianza, e.confianza),
+                trazos=antes.trazos + e.trazos,
+                otra=otra,
+            )
+        else:
+            salida.append(e)
+    return Bloque("", (Renglon(tuple(salida)),))

@@ -9,7 +9,8 @@ from onenote_latex.claude import LimiteAlcanzado
 from onenote_latex.cola import DIA, identificador
 from onenote_latex.correcciones import recuperar
 from onenote_latex.documento import Bloque, Elemento, Renglon
-from onenote_latex.pagina import convertir
+from onenote_latex.lector_claude import Leida, Texto
+from onenote_latex.pagina import _montar_parte, convertir
 from onenote_latex.tinta import Trazo
 from onenote_latex.transcripcion import elemento, guardar
 
@@ -248,3 +249,96 @@ def test_una_expresion_separada_en_texto_y_dibujo_sale_entera(tmp_path):
     m.pasar()
     assert "z=7" in tex(m) and tex(m).count(r"\begin{tikzpicture}") == 1
     assert (m.leidos, m.indice()["p1"]["dudas"]) == ([1], 0)
+
+
+PARTE = "0b0e6c1e-5a50-4f0e-9d1c-0123456789ab"
+
+
+def separar_dibujo(m, nombre="p1", parte=PARTE):
+    """Lo que guarda la app al rodear el dibujo sin escribir el texto."""
+    corregir(m, nombre, 0, "z=7")
+    ruta = f"correcciones/{identificador(nombre)}.json"
+    datos = json.loads(m.disco.leer(ruta))
+    b = next(iter(datos["recuadros"].values()))
+    [e] = b["renglones"][0]["elementos"]
+    texto = e | {
+        "tipo": "frase",
+        "texto": "",
+        "confianza": 0,
+        "revisado": False,
+        "trazos": e["trazos"][:1],
+        "leer": parte,
+    }
+    dibujo = e | {"tipo": "dibujo", "texto": "", "trazos": e["trazos"][1:]}
+    b["renglones"][0]["elementos"] = [texto, dibujo]
+    m.disco.escribir(ruta, json.dumps(datos).encode())
+    return len(e["trazos"])
+
+
+def test_el_texto_separado_de_un_dibujo_se_lee_solo_y_una_vez(tmp_path):
+    m = Mundo(tmp_path, p1=caja(0) + caja(4000, 50))
+    m.pasar()
+    separar_dibujo(m)
+    pedidos = []
+    leer = m.lector
+    m.lector = lambda ejercicios: pedidos.append(ejercicios) or leer(ejercicios)
+    m.pasar()
+    # solo la tinta que quedó fuera del dibujo
+    [[[[pieza]]]] = pedidos
+    assert len(pieza.trazos) == 1
+    assert "z=7" not in tex(m)
+    assert tex(m).count("x=1") == 2 and tex(m).count(r"\begin{tikzpicture}") == 1
+    assert m.indice()["p1"]["dudas"] == 0
+    guardado = json.loads(m.archivo("p1", "transcripcion.json"))
+    [leido] = guardado["partes"][PARTE]["renglones"][0]["elementos"]
+    assert (leido["texto"], len(leido["trazos"])) == ("x=1", 1)
+    # ni al mover el recuadro ni al cambiar otro se vuelve a leer
+    m.onenote.poner("p1", caja(500) + caja(4000, 90))
+    m.pasar()
+    m.pasar()
+    assert m.leidos == [2, 1, 1]
+    assert tex(m).count("x=1") == 2 and tex(m).count(r"\begin{tikzpicture}") == 1
+    # si se escribe a mano, lo leído ya no se guarda
+    corregir(m, "p1", 0, "z=8", fecha=2)
+    m.pasar()
+    assert "partes" not in json.loads(m.archivo("p1", "transcripcion.json"))
+
+
+def test_con_el_limite_agotado_el_texto_separado_espera_sin_gastar(tmp_path):
+    m = Mundo(tmp_path, p1=caja(0))
+    m.pasar()
+    antes = m.indice()["p1"]["version"]
+    m.onenote.poner("nueva", caja(0, 70), hace=2 * 3600)
+    m.fallo = LimiteAlcanzado("semanal", int(HOY + DIA))
+    m.pasar()
+    m.fallo = None
+    separar_dibujo(m)
+    m.pasar()
+    assert (m.leidos, m.indice()["p1"]["version"]) == ([1], antes)
+    m.pasar(tiempo=2 * DIA)
+    assert m.indice()["p1"]["version"] != antes
+    assert tex(m).count(r"\begin{tikzpicture}") == 1
+
+
+def test_un_texto_separado_en_varias_lineas_sigue_siendo_uno():
+    def leida(x, texto, tipo="frase", segura=True, otra=""):
+        return Leida((Trazo(((x, 0.0),)),), Texto(tipo, texto), segura, otra)
+
+    filas = [
+        [leida(1, "a) la bola")],
+        [leida(2, "cae", segura=False, otra="cal")],
+        [leida(3, "v=1", "formula")],
+    ]
+    [r] = _montar_parte(filas).renglones
+    assert [(e.tipo, e.texto, e.confianza, e.otra, len(e.trazos)) for e in r.elementos] == [
+        ("frase", "a) la bola cae", 0.8, "a) la bola cal", 2),
+        ("formula", "v=1", 1.0, "", 1),
+    ]
+
+
+def test_un_nombre_de_parte_raro_no_se_admite():
+    e = {"tipo": "frase", "texto": "", "confianza": 0, "otra": "", "color": "", "trazos": []}
+    assert elemento(e | {"leer": PARTE}).leer == PARTE
+    for malo in ("../estado", "x" * 99, 7):
+        with pytest.raises((ValueError, TypeError)):
+            elemento(e | {"leer": malo})

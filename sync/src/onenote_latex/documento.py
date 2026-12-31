@@ -116,6 +116,7 @@ class Elemento:
     revisado: bool = False  # corregido o confirmado por el usuario
     # la parte de un dibujo que se copia, medida desde la esquina de su tinta; vacío, entero
     recorte: tuple[float, float, float, float] | None = None
+    leer: str = ""  # el usuario ha apartado su dibujo: falta leer esta tinta, y se guarda con este nombre
 
 
 @dataclass(frozen=True)

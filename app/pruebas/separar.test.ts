@@ -1,5 +1,6 @@
-import { expect, test } from "vitest";
-import type { Elemento, Trazo } from "../src/datos";
+import { describe, expect, test } from "vitest";
+import { corregir, vigente, type Elemento, type Recuadro, type Trazo } from "../src/datos";
+import { dudoso } from "../src/formula";
 import { juntar, marcoInicial, repartir, separar } from "../src/separar";
 
 const trazo = (...puntos: [number, number][]): Trazo => ({ puntos, color: "#000000", grosor: 37 });
@@ -30,4 +31,33 @@ test("se guardan en el orden en que se leen", () => {
   expect(tipos([grande, letra(7000)])).toEqual(["dibujo", "frase"]);
   expect(tipos([grande, letra(3000, 4000)])).toEqual(["dibujo", "frase"]);
   expect(tipos([grande, letra(4000, -900)])).toEqual(["frase", "dibujo"]);
+});
+
+describe("sin escribir el texto", () => {
+  const cuadro = (...elementos: Elemento[]): Recuadro => ({ nombre: "P1", renglones: [{ apartado: "", elementos }] });
+  const [texto, dibujo] = separar(e, marcoInicial(e.trazos), null) as [Elemento, Elemento];
+  const guardado = JSON.parse(JSON.stringify({ formato: 1, recuadros: { h: cuadro(texto, dibujo) } }));
+
+  test("queda pedido, sin contar como duda ni como revisado", () => {
+    expect(texto.leer).toMatch(/^[0-9a-f-]{8,40}$/);
+    expect([texto.texto, texto.revisado, texto.antes, dudoso(texto)]).toEqual(["", false, undefined, false]);
+    expect([dibujo.leer, dibujo.original, dibujo.revisado]).toEqual([undefined, undefined, true]);
+    expect(vigente("h", cuadro(e), guardado, {})).toBe(guardado.recuadros.h);
+  });
+
+  test("lo leído ocupa su sitio, se puede corregir y se puede volver a juntar", () => {
+    const leido: Elemento = { ...texto, texto: "sea $b$", confianza: 0.8, otra: "sea $6$" };
+    delete leido.leer, delete leido.original, delete leido.separado;
+    const partes = { [texto.leer!]: cuadro(leido, { ...leido, texto: "y" }) };
+    const suyos = vigente("h", cuadro(e), guardado, partes).renglones[0]!.elementos;
+    expect(suyos.map((x) => [x.texto, x.tipo, x.leer])).toEqual([["sea $b$", "frase", undefined], ["y", "frase", undefined], ["", "dibujo", undefined]]);
+    expect(dudoso(suyos[0]!)).toBe(true);
+    const bueno = corregir(suyos[0]!, "frase", "sea $a$");
+    expect([bueno.antes, bueno.revisado]).toEqual(["sea $b$", true]);
+    expect(juntar([bueno, ...suyos.slice(1)], texto.separado!)).toEqual([e]);
+  });
+
+  test("escribirlo a mano antes de que se lea quita la petición", () => {
+    expect(corregir(texto, "frase", "hola").leer).toBeUndefined();
+  });
 });
