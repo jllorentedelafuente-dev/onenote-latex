@@ -1,6 +1,7 @@
 /** Revisar una página: la tinta de cada recuadro junto a lo leído, con las dudas a la vista. */
 import { marcar, piezas } from "./diferencias";
 import { boton, botonIcono, h, tinta } from "./dom";
+import { barraInvertida, teclas } from "./escribir";
 import {
   corregir,
   vigente,
@@ -10,6 +11,7 @@ import {
   type Tipo,
 } from "./datos";
 import { dibujar, dudoso, LatexNoValido } from "./formula";
+import { recortar } from "./recortar";
 
 /** Guarda un recuadro corregido. Lanza un error si no se ha podido. */
 export type Guardar = (huella: string, r: Recuadro) => Promise<void>;
@@ -22,10 +24,10 @@ const TIPOS: [Tipo, string][] = [
 
 const elementos = (r: Recuadro) => r.renglones.flatMap((f) => f.elementos);
 
-function lectura(e: Pick<Elemento, "tipo" | "texto">, alDibujar = () => {}): HTMLElement {
+function lectura(e: Pick<Elemento, "tipo" | "texto" | "trazos" | "recorte">, alDibujar = () => {}): HTMLElement {
   const sitio = h("span", { class: "lectura" });
   if (e.tipo === "dibujo") {
-    sitio.append(h("em", {}, "Dibujo: se copia tal cual"));
+    sitio.append(tinta(e.trazos, "Dibujo: se copia tal cual", e.recorte));
   } else {
     dibujar(sitio, e.tipo, e.texto)
       .catch(() => sitio.replaceChildren(e.texto ? h("code", {}, e.texto) : h("em", {}, "No se ha podido leer")))
@@ -166,7 +168,7 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
   let deLaOtra: ReturnType<typeof piezas> = [];
   let deEsta: ReturnType<typeof piezas> = [];
   const comparar = () => deLaOtra.length && marcar(deLaOtra, deEsta);
-  const otra: HTMLElement | "" = e.otra && lectura({ tipo: e.tipo, texto: e.otra }, () => {
+  const otra: HTMLElement | "" = e.otra && lectura({ tipo: e.tipo, texto: e.otra, trazos: e.trazos }, () => {
     deLaOtra = piezas(otra as HTMLElement);
     comparar();
   });
@@ -181,8 +183,11 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
   });
   caja.value = e.texto;
   const aceptar = h("button", { type: "submit", class: "principal" });
-  const editor = h("div", { class: "campo" }, h("label", { for: "latex" }, "LaTeX"), caja);
+  const editor = h("div", { class: "campo" }, h("label", { for: "latex" }, "LaTeX"), teclas(caja, () => tipo === "frase"), caja);
   const segmentos = h("div", { class: "segmentos", role: "group", "aria-label": "Qué es" });
+  const ayuda = h("div", { class: "ayuda" });
+  const original = h("div", { class: "papel" }, tinta(e.trazos, "Tinta original"));
+  const recorte = recortar(e.trazos, e.recorte, () => void comprobar());
 
   const comprobar = async () => {
     const yo = ++turno;
@@ -197,10 +202,14 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
     );
     editor.hidden = tipo === "dibujo";
     editor.firstElementChild!.textContent = tipo === "frase" ? "Texto, con las fórmulas entre signos $" : "LaTeX";
-    aceptar.textContent = tipo === e.tipo && caja.value === e.texto ? "Está bien así" : "Guardar";
+    original.hidden = tipo === "dibujo";
+    recorte.elemento.hidden = tipo !== "dibujo";
+    const igual = tipo === "dibujo" ? String(recorte.valor() ?? "") === String(e.recorte ?? "") : caja.value === e.texto;
+    aceptar.textContent = tipo === e.tipo && igual ? "Está bien así" : "Guardar";
+    ayuda.replaceChildren(...(tipo === "dibujo" ? [] : barraInvertida(caja)));
     error.textContent = "";
     aceptar.disabled = false;
-    if (tipo === "dibujo") return vista.replaceChildren(h("em", {}, "Se copiará la tinta tal cual"));
+    if (tipo === "dibujo") return vista.replaceChildren(tinta(e.trazos, "Así quedará el dibujo", recorte.valor()));
     try {
       const nueva = h("div");
       await dibujar(nueva, tipo, caja.value);
@@ -229,7 +238,7 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
           if (aceptar.disabled) return;
           aceptar.disabled = true;
           try {
-            await guardar(corregir(e, tipo, tipo === "dibujo" ? "" : caja.value.trim()));
+            await guardar(corregir(e, tipo, tipo === "dibujo" ? "" : caja.value.trim(), recorte.valor()));
             ventana.close();
           } catch (fallo) {
             error.textContent = motivo(fallo);
@@ -238,7 +247,7 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
         },
       },
       h("header", {}, h("h2", {}, "Corregir"), botonIcono("Cerrar sin guardar", "cerrar", () => ventana.close())),
-      h("div", { class: "papel" }, tinta(e.trazos, "Tinta original")),
+      original,
       otra &&
         h(
           "div",
@@ -247,7 +256,9 @@ export function editar(e: Elemento, guardar: (nuevo: Elemento) => Promise<void>)
           boton("Usar esta", () => ((tipo = e.tipo), (caja.value = e.otra), void comprobar()), "secundario"),
         ),
       segmentos,
+      recorte.elemento,
       editor,
+      ayuda,
       h("small", {}, "Así quedará"),
       vista,
       error,

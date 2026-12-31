@@ -114,6 +114,8 @@ class Elemento:
     otra: str = ""  # la segunda lectura, cuando no coincide
     color: str = ""  # el de lo que el texto no colorea; vacío, el más usado en la tinta
     revisado: bool = False  # corregido o confirmado por el usuario
+    # la parte de un dibujo que se copia, medida desde la esquina de su tinta; vacío, entero
+    recorte: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -308,14 +310,30 @@ def _cierre(texto: str, desde: int) -> int | None:
     return None
 
 
-def grafico(trazos: Sequence[Trazo], ancho_max: float = ANCHO_CM) -> str:
+def _caja(e: Elemento) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = caja_de(e.trazos)
+    if e.tipo != "dibujo" or not e.recorte:
+        return x0, y0, x1, y1
+    izquierda, arriba, derecha, abajo = e.recorte
+    return x0 + izquierda, y0 + arriba, x0 + derecha, y0 + abajo
+
+
+def grafico(e: Elemento, ancho_max: float = ANCHO_CM) -> str:
     """La tinta original, como dibujo vectorial."""
-    x0, y0, x1, y1 = caja_de(trazos)
+    x0, y0, x1, y1 = _caja(e)
+    # lo de fuera ni siquiera se escribe; lo que cruza el borde se corta
+    trazos = [
+        t for t in e.trazos if t.caja[0] <= x1 and t.caja[2] >= x0 and t.caja[1] <= y1 and t.caja[3] >= y0
+    ]
     escala = min(0.8, ancho_max / max((x1 - x0) / 1000, 0.1), 12 / max((y1 - y0) / 1000, 0.1))
+    corte = (
+        rf"\clip (0,0) rectangle ({(x1 - x0) / 1000 * escala:.3f},{(y1 - y0) / 1000 * escala:.3f});" + "\n"
+    )
     estilo = "baseline=(current bounding box.center),line width=.7pt,line cap=round,line join=round"
     return (
         rf"\begin{{tikzpicture}}[{estilo}]"
         + "\n"
+        + (corte if e.recorte and e.tipo == "dibujo" else "")
         + lineas_tinta(trazos, (x0, y0, x1, y1), escala)
         + "\n"
         + r"\end{tikzpicture}"
@@ -355,7 +373,7 @@ def _cuerpo(e: Elemento) -> str | None:
 def _componer(e: Elemento) -> str:
     cuerpo = _cuerpo(e)
     if cuerpo is None:
-        return grafico(e.trazos)
+        return grafico(e)
     color = _color(e)
     return cuerpo if color == "#000000" else rf"{{\color{{tinta{color[1:]}}}{cuerpo}}}"
 
@@ -402,7 +420,7 @@ def _juntar(elementos: Sequence[Elemento]) -> str:
 
 
 def _dibujo_grande(e: Elemento) -> bool:
-    x0, y0, x1, y1 = caja_de(e.trazos) if e.tipo == "dibujo" else (0, 0, 0, 0)
+    x0, y0, x1, y1 = _caja(e) if e.tipo == "dibujo" else (0, 0, 0, 0)
     return max(x1 - x0, y1 - y0) >= DIBUJO_GRANDE
 
 

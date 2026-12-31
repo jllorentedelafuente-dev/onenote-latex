@@ -310,6 +310,37 @@ dd { text-align: right; font-variant-numeric: tabular-nums; }
 .alternativa { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .alternativa > div { display: grid; min-width: 0; }
 .editor .segmentos button { flex: 1; }
+.teclas { display: flex; flex-wrap: wrap; gap: 6px; }
+.teclas button { min-width: 48px; padding: 0 10px; background: var(--elegido); font-size: 1.05rem; }
+.ayuda p { font-size: 0.9rem; }
+.ayuda:empty { display: none; }
+.ayuda .enlace { font-weight: 600; }
+.recorte .papel { overflow: hidden; max-height: none; padding: 24px; }
+.lienzo { position: relative; margin: auto; }
+.lienzo .tinta { display: block; width: 100%; height: auto; max-width: none; max-height: none; margin: 0; }
+.marco-recorte {
+  position: absolute;
+  border: 2px solid #2447c4;
+  box-shadow: 0 0 0 999px rgb(255 255 255 / 0.72);
+  cursor: move;
+  touch-action: none;
+}
+.esquina { position: absolute; left: -23px; top: -23px; width: 44px; height: 44px; touch-action: none; }
+.esquina.derecha { left: auto; right: -23px; }
+.esquina.abajo { top: auto; bottom: -23px; }
+.esquina::after {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border-radius: 50%;
+  background: #2447c4;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+}
+.recorte-pie { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.recorte-pie .enlace { flex: none; }
+.vista-previa .tinta { max-height: 24vh; margin: 0; }
+.expresion .tinta { max-height: 160px; margin: 0; background: #fff; border-radius: 6px; }
 .campo { display: grid; gap: 4px; }
 .campo label { color: var(--suave); font-size: 0.82rem; }
 textarea {

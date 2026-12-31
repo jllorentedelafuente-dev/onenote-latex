@@ -11,7 +11,7 @@ from onenote_latex.correcciones import recuperar
 from onenote_latex.documento import Bloque, Elemento, Renglon
 from onenote_latex.pagina import convertir
 from onenote_latex.tinta import Trazo
-from onenote_latex.transcripcion import guardar
+from onenote_latex.transcripcion import elemento, guardar
 
 
 def corregir(m, nombre, k, texto, fecha=1):
@@ -198,3 +198,36 @@ def test_lo_guardado_se_mueve_con_su_recuadro():
     corregida = {vieja: Bloque("P1", (Renglon((Elemento("formula", "z", trazos=suyos),)),))}
     [b], _ = convertir(tinta(500), None, {}, (), corregida)
     assert b.renglones[0].elementos[0].trazos == tuple(tinta(500)[1:])
+
+
+def test_el_recorte_de_la_app_llega_al_pdf_y_se_conserva_al_mover_el_recuadro(tmp_path):
+    m = Mundo(tmp_path, p1=caja(0))
+    m.pasar()
+    corregir(m, "p1", 0, "")
+    ruta = f"correcciones/{identificador('p1')}.json"
+    datos = json.loads(m.disco.leer(ruta))
+    [b] = datos["recuadros"].values()
+    b["renglones"][0]["elementos"][0] |= {"tipo": "dibujo", "recorte": [0, 0, 200, 150]}
+    m.disco.escribir(ruta, json.dumps(datos).encode())
+    m.pasar()
+    assert r"\clip (0,0) rectangle" in tex(m)
+    m.onenote.poner("p1", caja(500))
+    m.pasar()
+    m.pasar()
+    assert r"\clip (0,0) rectangle" in tex(m)
+    assert m.leidos == [1]
+
+
+@pytest.mark.parametrize("malo", [[0, 0, 0, 5], [0, 0, float("nan"), 5], [1, 2, 3], ["}", 0, 1, 1]])
+def test_un_recorte_imposible_no_llega_al_latex(malo):
+    e = {
+        "tipo": "dibujo",
+        "texto": "",
+        "confianza": 1,
+        "otra": "",
+        "color": "",
+        "trazos": [],
+        "recorte": malo,
+    }
+    with pytest.raises(ValueError):
+        elemento(e)

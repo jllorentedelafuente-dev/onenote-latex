@@ -325,3 +325,22 @@ def test_una_nota_corta_no_se_corta():
     nota, larga = (Elemento("frase", t, 1.0, TINTA) for t in ("Con el valor $z$:", "a b c d e f"))
     assert documento._juntar([nota]).startswith(r"\unidad{Con el valor")
     assert documento._juntar([larga]) == "a b c d e f"
+
+
+def test_un_dibujo_recortado_no_lleva_lo_de_fuera():
+    dentro, fuera, cruza = (
+        replace(TINTA[0], puntos=p)
+        for p in (((0, 0), (1000, 1000)), ((3000, 0), (4000, 1000)), ((500, 500), (3500, 500)))
+    )
+    e = Elemento("dibujo", "", 1.0, (dentro, fuera, cruza), recorte=(0, 0, 1500, 1200))
+    entero, cortado = (documento.grafico(x) for x in (replace(e, recorte=None), e))
+    assert (entero.count(r"\draw"), cortado.count(r"\draw")) == (3, 2)
+    assert r"\clip (0,0) rectangle (1.200,0.960);" in cortado and "clip" not in entero
+    # si deja de ser un dibujo, el recorte no cuenta
+    assert "clip" not in documento.grafico(replace(e, tipo="formula"))
+
+
+@con_latex
+def test_el_recorte_se_puede_componer():
+    e = Elemento("dibujo", "", 1.0, TINTA, recorte=(0, 0, 300, 300))
+    assert compilar(generar("t", "", [Bloque("P1", (Renglon((e,)),))]))

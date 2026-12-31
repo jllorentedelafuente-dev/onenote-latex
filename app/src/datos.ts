@@ -34,6 +34,9 @@ export interface Trazo {
   grosor: number;
 }
 
+/** La parte de un dibujo que se copia, medida desde la esquina de su tinta: izquierda, arriba, derecha y abajo. */
+export type Recorte = [number, number, number, number];
+
 export type Tipo = "formula" | "frase" | "dibujo";
 
 export interface Elemento {
@@ -44,6 +47,7 @@ export interface Elemento {
   color: string;
   revisado?: boolean;
   antes?: string;
+  recorte?: Recorte | null;
   trazos: Trazo[];
 }
 
@@ -139,8 +143,8 @@ export function vigente(huella: string, leido: Recuadro, c: Correcciones): Recua
   return c.recuadros[huella] ?? leido;
 }
 
-export function corregir(e: Elemento, tipo: Tipo, texto: string): Elemento {
-  const nuevo: Elemento = { ...e, tipo, texto, confianza: 1, otra: "", revisado: true };
+export function corregir(e: Elemento, tipo: Tipo, texto: string, recorte = e.recorte): Elemento {
+  const nuevo: Elemento = { ...e, tipo, texto, confianza: 1, otra: "", revisado: true, recorte: (tipo === "dibujo" && recorte) || null };
   // lo que se leyó mal dice qué símbolos conviene enseñar al lector
   if (texto !== e.texto && e.texto) nuevo.antes = e.antes ?? e.texto;
   return nuevo;

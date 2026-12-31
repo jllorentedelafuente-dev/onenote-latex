@@ -59,8 +59,10 @@ export function botonIcono(nombre: string, dibujo: string, alPulsar: (e: MouseEv
   return h("button", { type: "button", class: "solo-icono", "aria-label": nombre, onclick: alPulsar }, icono(dibujo));
 }
 
+export const MARGEN_TINTA = 120;
+
 /** La tinta original. Los datos vienen de OneDrive: solo se usan como números y colores comprobados. */
-export function tinta(trazos: { puntos: [number, number][]; color: string; grosor: number }[], nombre: string): SVGElement {
+export function tinta(trazos: { puntos: [number, number][]; color: string; grosor: number }[], nombre: string, recorte?: number[] | null): SVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("class", "tinta");
   svg.setAttribute("role", "img");
@@ -78,7 +80,8 @@ export function tinta(trazos: { puntos: [number, number][]; color: string; groso
     svg.append(linea);
   }
   if (!trazos.length) return svg;
-  const m = 120;
+  const m = recorte ? 0 : MARGEN_TINTA;
+  if (recorte) [x0, y0, x1, y1] = [x0 + recorte[0]!, y0 + recorte[1]!, x0 + recorte[2]!, y0 + recorte[3]!];
   const [ancho, alto] = [x1 - x0 + 2 * m, y1 - y0 + 2 * m];
   svg.setAttribute("viewBox", `${x0 - m} ${y0 - m} ${ancho} ${alto}`);
   svg.setAttribute("width", String(Math.round(ancho / 14))); // a la medida en que se escribe

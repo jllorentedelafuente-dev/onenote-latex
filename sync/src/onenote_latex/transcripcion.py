@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 
@@ -30,6 +31,7 @@ def guardar(secciones: Mapping[str, Bloque]) -> bytes:
                             "otra": e.otra,
                             "color": e.color,
                             "revisado": e.revisado,
+                            "recorte": e.recorte,
                             "trazos": [
                                 {"puntos": t.puntos, "color": t.color, "grosor": t.grosor} for t in e.trazos
                             ],
@@ -73,6 +75,15 @@ def _color(valor: str) -> str:
     return valor
 
 
+def _recorte(valor: list | None) -> tuple[float, float, float, float] | None:
+    if valor is None:
+        return None
+    x0, y0, x1, y1 = map(float, valor)
+    if not all(map(math.isfinite, (x0, y0, x1, y1))) or x1 - x0 < 1 or y1 - y0 < 1:
+        raise ValueError("Recorte no admitido")
+    return x0, y0, x1, y1
+
+
 def elemento(e: dict) -> Elemento:
     if e["tipo"] not in TIPOS:
         raise ValueError("Tipo no admitido")
@@ -82,4 +93,5 @@ def elemento(e: dict) -> Elemento:
     )
     color = _color(e["color"]) if e["color"] else ""
     revisado = e.get("revisado") is True
-    return Elemento(e["tipo"], e["texto"], float(e["confianza"]), trazos, e["otra"], color, revisado)
+    recorte = _recorte(e.get("recorte"))
+    return Elemento(e["tipo"], e["texto"], float(e["confianza"]), trazos, e["otra"], color, revisado, recorte)
