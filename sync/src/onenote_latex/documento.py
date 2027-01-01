@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .arbitraje import partida
 from .parrafos import borde_derecho, empieza_parrafo
+from .renglones import altura_letra
 from .tecleado import Imagen, Papel, Parte
 from .texto import componer, definir_colores, escapar, hoja_impresa, lineas_tinta, resaltes
 from .tinta import Trazo, caja_de
@@ -111,7 +112,8 @@ _PLANTILLA = r"""\documentclass[11pt]{article}
 \newcommand{\separador}{\par\vspace{16pt}{\color{black!45}\hrule height .5pt}\vspace{10pt}}
 \newcommand{\masalto}[1]{\raise.8ex\hbox{$\scriptstyle#1$}}
 \newcommand{\masbajo}[1]{\lower.8ex\hbox{$\scriptstyle#1$}}
-\newcommand{\hueco}{\penalty0\hskip 3em\relax}
+\newcommand{\huecode}[1]{\penalty0\hskip #1em\relax}
+\newcommand{\hueco}{\huecode{1.5}}
 \newcommand{\apartado}[1]{\hangindent=2em\hangafter=1\leavevmode\hbox to 2em{\textbf{#1)}\hfil}}
 \newcommand{\sangrado}{\hangindent=2em\hangafter=0\leavevmode}
 % una fórmula que cabe en una línea no se parte: si no queda sitio, baja entera a la siguiente
@@ -528,6 +530,78 @@ def _colores(bloques: Sequence[Bloque], sueltos: Sequence[Trazo] = (), marcas: S
     return definir_colores(usados, resaltado | {t.color for t in marcas})
 
 
+CERCA = 3.5  # alturas de letra: más lejos, son dos expresiones
+TRAZO_LARGO = 900  # una raya que tacha o un subrayado no dicen dónde acaba lo escrito
+
+
+def _sin_color(latex: str) -> str:
+    latex = latex.strip()
+    m = _COLOREADA.fullmatch(latex)
+    return m[2].strip() if m and _cierre(latex, m.end(1) - 1) == len(latex) - 1 else latex
+
+
+def tachada_entera(latex: str) -> str | None:
+    """Lo que hay dentro, si todo está bajo un mismo tachado."""
+    m = re.match(r"\s*\\cancel\s*\{", latex)
+    fin = _cierre(latex, m.end() - 1) if m else None
+    return latex[m.end() : fin] if m and fin is not None and not latex[fin + 1 :].strip() else None
+
+
+def hueco_en_la_hoja(a: Elemento, b: Elemento) -> float | None:
+    """Lo que las separa al escribirlas, en alturas de letra. None si no están una al lado de la otra."""
+    lados = []
+    for e in (a, b):
+        cortos = [t for t in e.trazos if t.caja[2] - t.caja[0] <= TRAZO_LARGO]
+        if not cortos:
+            return None
+        lados.append(cortos)
+    (_, y0, x1, y1), (x0, v0, _, v1) = (caja_de(t) for t in lados)
+    altura = altura_letra([*lados[0], *lados[1]])
+    hueco = (x0 - x1) / altura
+    return hueco if min(y1, v1) > max(y0, v0) and hueco > -1 else None
+
+
+def _continua(a: Elemento, b: Elemento) -> bool:
+    if not partida(a.texto, b.texto):
+        return False
+    hueco = hueco_en_la_hoja(a, b)  # un menos puede ser el signo de otra expresión, si está lejos
+    return hueco is None or hueco < CERCA or not _sin_color(b.texto).startswith("-")
+
+
+def _espacio(a: Elemento, b: Elemento) -> str:
+    """El hueco entre dos expresiones es proporcional al de la hoja; lo tachado de seguido va junto."""
+    hueco = hueco_en_la_hoja(a, b)
+    if hueco is None:
+        return r"\huecode{3}"
+    tachadas = all(tachada_entera(_sin_color(e.texto)) is not None for e in (a, b))
+    ancho = 0.4 if tachadas and hueco < CERCA else min(max(0.75 * hueco, 1), 3)
+    return rf"\huecode{{{ancho:.2g}}}"
+
+
+def unir_seguidas(elementos: Sequence[Elemento]) -> tuple[Elemento, ...]:
+    """Una expresión que se ha vuelto a leer sigue siendo una, aunque la lectura la haya repartido."""
+    salida: list[Elemento] = []
+    for e in elementos:
+        a = salida[-1] if salida else None
+        iguales = a and a.tipo == e.tipo == "formula" and a.texto and e.texto and a.color == e.color
+        hueco = hueco_en_la_hoja(a, e) if a and iguales else None
+        if a is None or hueco is None or hueco >= CERCA or a.revisado or e.revisado:
+            salida.append(e)
+            continue
+        otra = _pegar(a.otra or a.texto, e.otra or e.texto) if a.otra or e.otra else ""
+        confianza = min(a.confianza, e.confianza)
+        trazos = a.trazos + e.trazos
+        salida[-1] = replace(a, texto=_pegar(a.texto, e.texto), otra=otra, confianza=confianza, trazos=trazos)
+    return tuple(salida)
+
+
+def _pegar(a: str, b: str) -> str:
+    dentro = tachada_entera(a), tachada_entera(b)
+    if None not in dentro:
+        return rf"\cancel{{{dentro[0]}\, {dentro[1]}}}"
+    return rf"{a}\, {b}"
+
+
 def _juntar(elementos: Sequence[Elemento]) -> str:
     """Cada fórmula es una unidad que no se parte, y las que el usuario cortó por un signo forman una sola.
 
@@ -536,7 +610,7 @@ def _juntar(elementos: Sequence[Elemento]) -> str:
     grupos: list[list[Elemento]] = []
     for e in elementos:
         antes = grupos[-1][-1] if grupos else None
-        sigue = antes and antes.tipo == e.tipo and (e.tipo == "frase" or partida(antes.texto, e.texto))
+        sigue = antes and antes.tipo == e.tipo and (e.tipo == "frase" or _continua(antes, e))
         if sigue:
             grupos[-1].append(e)
         else:
@@ -545,7 +619,7 @@ def _juntar(elementos: Sequence[Elemento]) -> str:
     for i, g in enumerate(grupos):
         if i:
             junto = "frase" in (grupos[i - 1][-1].tipo, g[0].tipo)
-            salida += "\n" + (r"\quad " if junto else r"\hueco ")
+            salida += "\n" + (r"\quad " if junto else _espacio(grupos[i - 1][-1], g[0]))
         partes = [(r"\duda " if dudoso(e) else "") + _componer(e) for e in g]
         if g[0].tipo == "frase" and sum(len(e.texto.split()) for e in g) >= FRASE_LARGA:
             salida += "\n".join(partes)

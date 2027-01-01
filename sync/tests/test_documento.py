@@ -24,7 +24,7 @@ from onenote_latex.documento import (
     subir_corregido,
     sustituir_rotas,
 )
-from onenote_latex.tinta import leer
+from onenote_latex.tinta import Trazo, leer
 
 con_latex = pytest.mark.skipif(
     not shutil.which("docker" if documento.en_github() else "pdflatex"), reason="necesita pdflatex"
@@ -407,3 +407,45 @@ def test_una_frase_tachada_se_tacha_palabra_a_palabra():
     compuesta = _frase(r"Hola $\cancel{\text{uno dos}}$ y $x$")
     assert compuesta.count(r"\cancel") == 2
     assert frase_valida(r"$\cancel{\text{uno dos}}$")
+
+
+def suelta(latex, x0, x1, y=0, **mas):
+    """Una fórmula de letras de 200 de alto entre esas dos posiciones."""
+    trazos = tuple(Trazo(((x, y), (x + 100, y + 200))) for x in (x0, x1 - 100))
+    return Elemento("formula", latex, 1.0, trazos, **mas)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "desde", "hueco"),
+    [
+        ("q=1", "w=2", 1300, "1.1"),  # a letra y media
+        ("q=1", "w=2", 2000, "3"),
+        ("q=1", "w=2", 900, "1"),  # se pisan un poco
+        (r"\cancel{q=1}", r"\cancel{w=2}", 1500, "0.4"),
+        (r"\cancel{q=1}", r"\cancel{w=2}", 2500, "3"),
+    ],
+)
+def test_el_espacio_entre_dos_formulas_es_como_el_de_la_hoja(a, b, desde, hueco):
+    fila = (suelta(a, 0, 1000), suelta(b, desde, desde + 800))
+    tex = generar("t", "", [Bloque("P", (Renglon(fila),))])
+    assert rf"\huecode{{{hueco}}}" in tex.split(r"\begin{document}")[1]
+
+
+def test_un_menos_lejos_de_lo_anterior_empieza_otra_expresion():
+    for desde, seguidas in ((1300, True), (3000, False)):
+        fila = (suelta("q=1", 0, 1000), suelta("-w=2", desde, desde + 800))
+        tex = generar("t", "", [Bloque("P", (Renglon(fila),))])
+        assert (r"\huecode" not in tex.split(r"\begin{document}")[1]) is seguidas
+
+
+def test_lo_que_se_vuelve_a_leer_sigue_siendo_una_expresion():
+    from onenote_latex.documento import unir_seguidas
+
+    a, b = suelta(r"\cancel{q=1}", 0, 1000), suelta(r"\cancel{w=2}", 1400, 2000, otra="w=3")
+    [una] = unir_seguidas([a, b])
+    assert una.texto == r"\cancel{q=1\, w=2}"
+    assert una.otra == r"\cancel{q=1}\, w=3"
+    assert una.trazos == a.trazos + b.trazos
+    lejos, debajo = suelta("w", 2500, 3000), suelta("w", 1200, 2000, y=900)
+    for otra in (lejos, debajo, replace(b, revisado=True), replace(b, tipo="frase")):
+        assert unir_seguidas([a, otra]) == (a, otra)

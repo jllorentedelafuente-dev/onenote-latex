@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
-from .documento import Bloque, Elemento
+from .documento import Bloque, Elemento, unir_seguidas
 from .recuadros import forma
 from .tachones import tacha_mucho
 from .tinta import Trazo
@@ -53,6 +53,13 @@ def por_leer(corregidas: Mapping[str, Bloque]) -> dict[str, Elemento]:
         for e in r.elementos
         if e.leer and e.trazos
     }
+
+
+def unir(leida: Bloque) -> Bloque:
+    """Lo que se leyó aparte era una sola expresión."""
+    return replace(
+        leida, renglones=tuple(replace(r, elementos=unir_seguidas(r.elementos)) for r in leida.renglones)
+    )
 
 
 def completar(corregidas: Mapping[str, Bloque], partes: Mapping[str, Bloque]) -> dict[str, Bloque]:

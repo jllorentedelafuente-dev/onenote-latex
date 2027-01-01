@@ -77,8 +77,9 @@ def convertir(
         k: _montar_parte(filas)
         for k, filas in zip(faltan, leidas[len(nuevas) : len(nuevas) + len(faltan)], strict=True)
     }
+    partes |= {k: correcciones.unir(b) for k, b in partes.items()}  # también lo leído antes de saber unirlo
     otra_vez = zip(vacios, leidas[len(nuevas) + len(faltan) :], strict=True)
-    relleno = {k: _montar_parte(filas) for k, filas in otra_vez}
+    relleno = {k: correcciones.unir(_montar_parte(filas)) for k, filas in otra_vez}
     conocidas = {h: _reevaluar(correcciones.rellenar(b, relleno)) for h, b in conocidas.items()}
     corregidas = correcciones.completar(corregidas, partes)
     corregidas = {

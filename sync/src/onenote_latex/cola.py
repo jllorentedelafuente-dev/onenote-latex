@@ -35,7 +35,7 @@ ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
 ACTIVIDAD = 60  # páginas que recuerda la lista de lo último sincronizado
 ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
 
-REGLAS = 4  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
+REGLAS = 5  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
 
 HOJA = "hoja.pdf"  # el papel impreso de una página de GoodNotes
 
