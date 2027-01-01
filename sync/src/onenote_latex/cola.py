@@ -34,6 +34,8 @@ DURACION = 20 * 60  # pasado este tiempo no se empieza otra página
 ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
 ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
 
+REGLAS = 2  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
+
 HOJA = "hoja.pdf"  # el papel impreso de una página de GoodNotes
 
 
@@ -116,8 +118,11 @@ def _huella(titulo: str, c: Contenido) -> str:
 
 
 def _version(huella: str, correcciones_: str) -> str:
-    """Corregir una página también da una versión nueva, para no pisar la que se está viendo."""
-    return f"{huella}-{hashlib.sha256(correcciones_.encode()).hexdigest()[:8]}" if correcciones_ else huella
+    """Corregir una página también da una versión nueva, para no pisar la que se está viendo.
+
+    Y un cambio de reglas: la página se rehace con lo ya leído, sin volver a leerla.
+    """
+    return f"{huella}-{hashlib.sha256(f'{REGLAS}/{correcciones_}'.encode()).hexdigest()[:8]}"
 
 
 def _tinta(version: str) -> str:
@@ -349,6 +354,7 @@ class Sincronizacion:
         f = self.estado.paginas[i]
         anterior, carpeta = f.hecha, f"paginas/{i}/{f.vista}"
         conocidas, partes = {}, {}
+        esperando = self._reloj() < self.estado.espera_hasta
         for version in filter(None, (anterior, f.vista)):
             guardada = self._almacen.leer(f"paginas/{i}/{version}/transcripcion.json")
             conocidas |= recuperar(guardada)
@@ -356,12 +362,20 @@ class Sincronizacion:
         corregidas = correcciones.recuperar(
             self._almacen.leer(f"correcciones/{i}.json") if i in self._corregidas else None
         )
-        espera = self.estado.espera_hasta
-        if self._reloj() < espera and correcciones.por_leer(corregidas).keys() - partes.keys():
-            raise LimiteAlcanzado(self.estado.limite, int(espera))  # hay texto separado que leer
+        if esperando and correcciones.por_leer(corregidas).keys() - partes.keys():
+            raise LimiteAlcanzado(
+                self.estado.limite, int(self.estado.espera_hasta)
+            )  # hay texto separado que leer
         con_imagenes, imagenes = tecleado.preparar(contenido.objetos, self._recurso(i))
         bloques, secciones = convertir(
-            contenido.trazos, self._lector, conocidas, con_imagenes, corregidas, partes, contenido.marcador
+            contenido.trazos,
+            self._lector,
+            conocidas,
+            con_imagenes,
+            corregidas,
+            partes,
+            contenido.marcador,
+            releer=not esperando,
         )
         # antes que el PDF: si algo falla después, lo leído no se vuelve a pagar
         self._almacen.escribir(f"{carpeta}/transcripcion.json", guardar(secciones, partes))

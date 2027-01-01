@@ -52,6 +52,19 @@ _PERMITIDOS = set(
     overset underset stackrel substack binom boxed cancel
     mathbb mathcal mathbf mathrm mathit mathfrak mathscr boldsymbol text textbf textit rm bf displaystyle
     textstyle limits nolimits quad qquad begin end hline
+    swarrow nwarrow leadsto hookrightarrow hookleftarrow longleftarrow longleftrightarrow Longleftarrow
+    Longleftrightarrow longmapsto leftharpoonup leftharpoondown rightharpoondown rightleftharpoons
+    leftrightharpoons rightrightarrows leftrightarrows upuparrows downdownarrows curvearrowright
+    curvearrowleft circlearrowleft circlearrowright rightsquigarrow updownarrow Updownarrow nleftarrow
+    nLeftarrow nleftrightarrow nLeftrightarrow multimap xleftarrow lightning
+    top bot vdash dashv models vDash prec succ preceq succeq lesssim gtrsim lll ggg asymp doteq triangleq nsim
+    ncong nless ngtr nleq ngeq leqslant geqslant subsetneq supsetneq nsubseteq nsupseteq sqcup sqcap uplus
+    biguplus bigoplus bigotimes bigvee bigwedge coprod odot ominus oslash measuredangle sphericalangle
+    varpropto hslash Box Diamond diamond lozenge blacksquare bigstar checkmark complement mho wp imath jmath
+    flat sharp natural surd backslash colon smile frown bowtie dag ddag amalg wr rtimes ltimes coth deg hom Pr
+    bigtriangleup bigtriangledown triangledown triangleleft triangleright blacktriangle nparallel varkappa
+    beth mathring acute grave breve check overleftarrow overleftrightarrow dbinom tbinom cfrac bcancel xcancel
+    mathsf mathtt pmod
     """.split()
 )
 FRASE_LARGA = 6  # palabras; con menos es una nota junto a las fórmulas y no se corta
@@ -61,7 +74,19 @@ _ADORNO = re.compile(r"\\textcolor\{\w+\}\{|\\uline\{")
 _SUBRAYADO = re.compile(r"\\underline(?=\s*\{)")
 _FILAS = re.compile(r"\\begin\{(matrix|aligned|array|cases)\}(?:(?!\\begin\{).)*?\\end\{\1\}", re.S)
 _GRANDES = re.compile(r"\\[bB]igg?[lr]?(?![A-Za-z])")
-_ENTORNOS = {"matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "cases", "array", "aligned"}
+_ENTORNOS = {
+    "matrix",
+    "pmatrix",
+    "bmatrix",
+    "vmatrix",
+    "Vmatrix",
+    "Bmatrix",
+    "smallmatrix",
+    "cases",
+    "array",
+    "aligned",
+}
+_ENTORNOS |= {"gathered"}
 _TACHADO = r"\\cancel\s*\{\s*\d+\s*\}"
 _CORREGIDO = re.compile(rf"([_^])\s*\{{\s*(?:({_TACHADO})\s*(\d+)|(\d+)\s*({_TACHADO}))\s*\}}")
 _HUECO = re.compile(r"\s*(?<!\\)\\[; ]\s*|\s+")
@@ -106,6 +131,9 @@ _PLANTILLA = r"""\documentclass[11pt]{article}
     \vrule width \wd\cajamarca height \ht\cajamarca depth \dp\cajamarca}}\box\cajamarca}\fi}
 \newcommand{\resaltahueco}[1]{\textcolor{#1}{\leaders\vrule \alturamarca
   \hskip\fontdimen2\font plus\fontdimen3\font minus\fontdimen4\font}}
+% el rayo con el que se señala una contradicción
+\newcommand{\lightning}{\mathrel{\tikz[baseline=0pt]\draw[line width=.5pt,->]
+  (.5ex,1.8ex)--(0,.8ex)--(.6ex,1ex)--(.1ex,-.2ex);}}
 \makeatletter
 \newcount\ndudas
 \newcommand{\posduda}[2]{\global\@namedef{duda@#1}{#2}}
@@ -180,6 +208,17 @@ def formula_valida(latex: str) -> bool:
         if hondo < 0:
             return False
     return hondo == 0
+
+
+def sin_ordenes_desconocidas(latex: str) -> tuple[str, list[str]]:
+    """Lo mismo sin los símbolos que no se admiten, y cuáles eran.
+
+    Una orden con algo detrás no es un símbolo suelto: se deja, para que se rechace todo.
+    """
+    fuera = [o for o in re.findall(r"\\([A-Za-z]+)", latex) if o not in _PERMITIDOS]
+    return re.sub(
+        r"\\([A-Za-z]+)(?![A-Za-z]|\s*[{\[\d=])", lambda m: " " if m[1] in fuera else m[0], latex
+    ), fuera
 
 
 def limpiar_formula(latex: str) -> str:

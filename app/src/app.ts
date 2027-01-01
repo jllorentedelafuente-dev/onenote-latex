@@ -556,11 +556,11 @@ class Biblioteca {
     }>(leida);
     if (formato !== 1) throw new Error("Esta página se guardó con otro formato y no se puede revisar.");
     const conTinta = Object.entries(secciones).filter(([, r]) => r.renglones.length);
-    return revision(Object.fromEntries(conTinta), correcciones, async (huella, r) => {
+    return revision(Object.fromEntries(conTinta), correcciones, async (cambios) => {
       try {
         // se parte de lo último guardado, por si se ha corregido desde otro sitio
         const actuales = await this.correcciones(p);
-        actuales.recuadros[huella] = r;
+        Object.assign(actuales.recuadros, cambios);
         await this.almacen.escribir(`correcciones/${p.id}.json`, JSON.stringify(actuales));
       } catch (e) {
         throw new Error(e instanceof SinConexion ? "No hay conexión: no se ha guardado." : this.motivo(e));

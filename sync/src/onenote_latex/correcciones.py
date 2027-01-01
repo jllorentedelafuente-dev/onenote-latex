@@ -13,6 +13,7 @@ from .tinta import Trazo
 from .transcripcion import bloque
 
 FORMATO = 1
+SEGURA = 0.9  # por debajo, una lectura está en duda
 PARECIDO = 0.5  # parte de los trazos que deben coincidir para ser el mismo recuadro, ya cambiado
 
 
@@ -68,6 +69,49 @@ def completar(corregidas: Mapping[str, Bloque], partes: Mapping[str, Bloque]) ->
         )
         for h, b in corregidas.items()
     }
+
+
+def sin_leer(b: Bloque) -> list[Elemento]:
+    """Las expresiones que ninguna lectura entendió: se copian a mano hasta que alguna lo consiga."""
+    return [e for r in b.renglones for e in r.elementos if _vacio(e) and e.trazos]
+
+
+def _vacio(e: Elemento) -> bool:
+    return e.tipo != "dibujo" and not e.texto and not e.revisado and not e.leer
+
+
+def rellenar(b: Bloque, leidas: Mapping[str, Bloque]) -> Bloque:
+    """Pone en su sitio lo que por fin se ha leído. `leidas` va por la forma de la tinta."""
+
+    def leido(e: Elemento) -> tuple[Elemento, ...]:
+        nueva = leidas.get(forma(e.trazos)) if _vacio(e) and e.trazos else None
+        return tuple(x for r in nueva.renglones for x in r.elementos) if nueva else (e,)
+
+    filas = (replace(r, elementos=tuple(x for e in r.elementos for x in leido(e))) for r in b.renglones)
+    return replace(b, renglones=tuple(filas))
+
+
+def actualizar(corregida: Bloque, leida: Bloque) -> Bloque:
+    """En un recuadro corregido, lo que el usuario no ha tocado sigue a la lectura si esta ya es clara.
+
+    La app hace lo mismo (`vigente` en datos.ts).
+    """
+    leidos = [e for r in leida.renglones for e in r.elementos if e.trazos]
+
+    def al_dia(e: Elemento) -> tuple[Elemento, ...]:
+        if e.revisado or e.leer or not e.trazos or (e.texto and e.confianza >= SEGURA):
+            return (e,)
+        suyos = set(e.trazos)
+        nuevos = tuple(x for x in leidos if suyos.issuperset(x.trazos))
+        if not nuevos or {t for x in nuevos for t in x.trazos} != suyos:
+            return (e,)
+        clara = all(x.confianza >= SEGURA and (x.texto or x.tipo == "dibujo") for x in nuevos)
+        return nuevos if clara or (not e.texto and any(x.texto for x in nuevos)) else (e,)
+
+    filas = (
+        replace(r, elementos=tuple(x for e in r.elementos for x in al_dia(e))) for r in corregida.renglones
+    )
+    return replace(corregida, renglones=tuple(filas))
 
 
 def relacionar(secciones: Mapping[str, Bloque], corregidas: Mapping[str, Bloque]) -> dict[str, Bloque]:

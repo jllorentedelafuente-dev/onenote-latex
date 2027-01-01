@@ -1,4 +1,5 @@
 import io
+from collections import Counter
 
 import pytest
 from PIL import Image
@@ -14,6 +15,8 @@ from onenote_latex.lector_claude import (
     entender,
     equivalen,
     leer,
+    letras,
+    por_el_tamano,
 )
 from onenote_latex.tinta import Trazo
 
@@ -72,8 +75,10 @@ def test_agrupar_distinto_no_es_duda_si_dice_lo_mismo():
     [[fila]] = leidas([ejercicio(2)], "1|1|f|x=\n1|2|f|1", "1|1,2|f|x=1")
     assert all(x.segura for x in fila)
     [[fila]] = leidas([ejercicio(2)], "1|1|f|x=\n1|2|f|1", "1|1,2|f|x=7")
-    assert not any(x.segura for x in fila)
-    assert fila[0].otra == "x=7"
+    assert [x.segura for x in fila] == [True, False]  # solo duda de la parte distinta
+    [[fila]] = leidas([ejercicio(2)], "1|1|f|x=\n1|2|f|1", "1|1,2|f|x=-1")
+    assert not any(x.segura for x in fila)  # el signo que falta puede ser de cualquiera
+    assert fila[0].otra == "x=-1"
 
 
 def test_lo_que_falta_se_vuelve_a_pedir_una_sola_vez():
@@ -91,6 +96,84 @@ def test_lo_que_solo_entiende_la_segunda_se_aprovecha_en_su_sitio():
     [filas] = leidas([ejercicio(1, 1, 1)], "1|1|f|a\n2|3|f|c", "1|1|f|a\n2|2|f|b\n3|3|f|c")
     assert [f[0].texto.texto for f in filas] == ["a", "b", "c"]
     assert [f[0].segura for f in filas] == [True, False, True]
+
+
+def test_un_simbolo_desconocido_no_echa_a_perder_la_expresion():
+    mala = r"1|1|f|q=k \rayoraro \beta w"
+    falso = Falso([mala, mala], [mala, mala])
+    [[[a]]] = leer([ejercicio(1)], falso, DOS)
+    assert a.texto.texto.split() == ["q=k", r"\beta", "w"]
+    assert not a.segura  # aunque las dos coincidan: falta algo
+    assert r"\rayoraro" not in falso.pedido[0][1]
+    assert r"\rayoraro" in falso.pedido[-1][1]  # la segunda vez se le dice qué no vale
+    for peligrosa in (r"x\input{/etc/passwd}", r"x\write18{echo}", r"x\openin5 y"):
+        linea = f"1|1|f|{peligrosa}"
+        [[[a]]] = leer([ejercicio(1)], Falso([linea, linea], [linea, linea]), DOS)
+        assert a.texto is None  # no es un símbolo suelto: ni sus restos
+    bien = Falso([mala, r"1|1|f|q=k \swarrow \beta w"], [r"1|1|f|q=k \swarrow \beta w"])
+    [[[a]]] = leer([ejercicio(1)], bien, DOS)
+    assert a.segura
+
+
+@pytest.mark.parametrize(
+    "tipo, escrito, queda",
+    [
+        ("f", "x=1=>y=2", r"x=1\Rightarrow y=2"),
+        ("f", "a<=>b", r"a\Leftrightarrow b"),
+        ("f", r"a=\gt b", r"a\Rightarrow b"),
+        ("t", "entonces => $x$ vale", r"entonces $\Rightarrow$ $x$ vale"),
+        ("t", "luego $x=>y$", r"luego $x\Rightarrow y$"),
+        ("f", r"a\geq b>c", r"a\geq b>c"),
+    ],
+)
+def test_un_igual_y_una_punta_son_la_flecha(tipo, escrito, queda):
+    [[[a]]] = leidas([ejercicio(1)], f"1|1|{tipo}|{escrito}", f"1|1|{tipo}|{queda}")
+    assert (a.texto.texto, a.segura) == (queda, True)
+
+
+@pytest.mark.parametrize(
+    "a, b, igual",
+    [
+        (r"q\cos\beta", r"q cos\beta", True),
+        (r"7\tan\eta", r"7tan\eta", True),
+        (r"P2\cdot a) x=1", "P2. a) x=1", True),
+        (r"a=b\cdot c", "a=b c", False),
+        (r"\cdot x=1", "x=1", True),
+        (r"a\cdot x=1", "a x=1", False),
+        ('"x"', "``x''", True),
+        (
+            r"f=\begin{cases}5q & 3<q \\ 0 & resto\end{cases}",
+            r"f=\begin{cases}5q\\0\end{cases} 3<q resto",
+            True,
+        ),
+        (
+            r"f=\begin{cases}5q & 3<q \\ 0 & resto\end{cases}",
+            r"f=\begin{cases}5q\\0\end{cases} 3<w resto",
+            False,
+        ),
+        ("v=1", "V=1", False),
+    ],
+)
+def test_solo_es_duda_lo_que_se_ve_distinto(a, b, igual):
+    assert equivalen(Texto(FORMULA, a), Texto(FORMULA, b)) is igual
+
+
+def test_mayuscula_o_minuscula_segun_el_resto_de_la_pagina():
+    solo_v, las_dos = Counter(v=9), Counter(v=9, V=1)
+    assert por_el_tamano(FORMULA, "V_7<9", "v_{7}<9", solo_v) == "v_{7}<9"
+    assert por_el_tamano(FORMULA, "v=V", "v=v", solo_v) == "v=v"
+    assert por_el_tamano(FORMULA, "V_7<9", "v_7<9", las_dos) == ""  # usa las dos: hay que preguntar
+    assert por_el_tamano(FORMULA, "V_7<9", "v_7<9", Counter(v=2)) == ""
+    assert por_el_tamano(FORMULA, "V_7<9", r"v_7\leq 9", solo_v) == ""
+    assert por_el_tamano(FORMULA, "A=1", "a=1", Counter(a=9)) == ""  # no tienen la misma forma
+    assert letras(FORMULA, r"v_7=\sqrt{v}V") == Counter(v=2, V=1)
+
+
+def test_de_dos_llaves_iguales_queda_la_bien_repartida():
+    una = r"\begin{cases}q\\7\end{cases} h k"
+    otra = una.replace(" h k", "").replace("q", "q & h").replace("7", "7 & k")
+    [[[a]]] = leidas([ejercicio(1)], f"1|1|f|{una}", f"1|1|f|{otra}")
+    assert (a.texto.texto, a.segura) == (otra, True)
 
 
 def test_sin_ninguna_lectura_valida_queda_la_tinta():

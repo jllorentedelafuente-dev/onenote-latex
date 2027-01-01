@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
@@ -9,7 +10,17 @@ from . import correcciones, recuadros, renglones
 from .contenido import altura_letra, es_dibujo, separar_apartado, separar_nombre
 from .documento import Bloque, Elemento, Renglon
 from .hojas import Pieza
-from .lector_claude import FORMULA, FRASE, Ejercicio, Leida
+from .lector_claude import (
+    DIBUJO,
+    FORMULA,
+    FRASE,
+    Ejercicio,
+    Leida,
+    arreglar,
+    letras,
+    por_el_tamano,
+    reevaluar,
+)
 from .recuadros import dentro
 from .resaltado import resaltar, sobre_imagenes
 from .tachones import limpiar
@@ -30,12 +41,14 @@ def convertir(
     corregidas: Mapping[str, Bloque] | None = None,
     partes: dict[str, Bloque] | None = None,
     marcador: Sequence[Trazo] = (),
+    releer: bool = True,
 ) -> tuple[list[Bloque], dict[str, Bloque]]:
     """Las secciones en orden, y las mismas por su huella para no volver a leerlas si no cambian.
 
     `objetos` es lo tecleado y las imágenes: se copia en su sitio sin pasar por el lector.
     `corregidas` son los recuadros revisados por el usuario: no se vuelven a leer.
     `marcador` es el fluorescente: resalta lo que tiene debajo, sin pasar por el lector.
+    Con `releer`, lo que no se entendió la otra vez se vuelve a intentar.
     `partes` es lo ya leído del texto que separó de un dibujo: aquí se completa y se quita lo que sobre.
     """
     conocidas, corregidas = conocidas or {}, corregidas or {}
@@ -50,15 +63,26 @@ def convertir(
     faltan = {k: e for k, e in sueltas.items() if k not in partes}
     trozos = [trocear([visibles[i] for i in s.trazos]) for s in nuevas]
     trozos += [trocear(e.trazos) for e in faltan.values()]
+    vacios = {h: correcciones.sin_leer(b) for h, b in conocidas.items() if h in presentes and releer}
+    vacios = {recuadros.forma(e.trazos): e for suyos in vacios.values() for e in suyos}
+    trozos += [trocear(e.trazos) for e in vacios.values()]
     leidas = leer(trozos) if trozos else []
     recien = {s.huella: _montar(filas) for s, filas in zip(nuevas, leidas[: len(nuevas)], strict=True)}
-    partes |= {k: _montar_parte(filas) for k, filas in zip(faltan, leidas[len(nuevas) :], strict=True)}
+    partes |= {
+        k: _montar_parte(filas)
+        for k, filas in zip(faltan, leidas[len(nuevas) : len(nuevas) + len(faltan)], strict=True)
+    }
+    otra_vez = zip(vacios, leidas[len(nuevas) + len(faltan) :], strict=True)
+    relleno = {k: _montar_parte(filas) for k, filas in otra_vez}
+    conocidas = {h: _reevaluar(correcciones.rellenar(b, relleno)) for h, b in conocidas.items()}
     corregidas = correcciones.completar(corregidas, partes)
+    corregidas = {h: correcciones.actualizar(b, conocidas.get(h, b)) for h, b in corregidas.items()}
     todas = {**corregidas, **conocidas, **recien}
     por_huella = {
         s.huella: _recolocar(todas[s.huella], [visibles[i] for i in s.trazos]) for s in secciones if s.trazos
     }
     por_huella = correcciones.relacionar(por_huella, corregidas)
+    por_huella = _desempatar(por_huella)
     hay_recuadros = any(s.borde for s in secciones)
     con_borde = {
         o: k for o in objetos for k, s in enumerate(secciones) if s.borde and dentro(o.punto, s.caja)
@@ -76,6 +100,38 @@ def convertir(
         bloques.append(replace(bloque, nombre=nombre, renglones=_intercalar(bloque.renglones, suyos)))
     de_cada_una = [[visibles[i] for i in s.trazos] for s in secciones]
     return resaltar(bloques, marcador, de_cada_una), por_huella
+
+
+def _reevaluar(bloque: Bloque) -> Bloque:
+    """Lo guardado, con las reglas de ahora: deja de dudar de lo que se imprime igual en las dos lecturas."""
+
+    def mirar(e: Elemento) -> Elemento:
+        if e.revisado or e.tipo == DIBUJO or not e.texto:
+            return e
+        e = replace(e, texto=arreglar(e.tipo, e.texto))
+        return replace(e, confianza=1.0, otra="") if reevaluar(e.tipo, e.texto, e.otra) else e
+
+    filas = (replace(r, elementos=tuple(map(mirar, r.elementos))) for r in bloque.renglones)
+    return replace(bloque, renglones=tuple(filas))
+
+
+def _desempatar(secciones: Mapping[str, Bloque]) -> dict[str, Bloque]:
+    """«v» o «V»: se decide por cómo está en el resto de la página, si siempre es la misma."""
+    todos = [e for b in secciones.values() for r in b.renglones for e in r.elementos if e.tipo != DIBUJO]
+    vistas: Counter[str] = Counter()
+    for e in todos:
+        if e.confianza > EN_DUDA:
+            vistas += letras(e.tipo, e.texto)
+
+    def decidir(e: Elemento) -> Elemento:
+        buena = "" if e.revisado else por_el_tamano(e.tipo, e.texto, e.otra, vistas)
+        return replace(e, texto=buena, confianza=1.0, otra="") if buena else e
+
+    def con(b: Bloque) -> Bloque:
+        filas = (replace(r, elementos=tuple(map(decidir, r.elementos))) for r in b.renglones)
+        return replace(b, renglones=tuple(filas))
+
+    return {h: con(b) for h, b in secciones.items()}
 
 
 def _recolocar(bloque: Bloque, trazos: Sequence[Trazo]) -> Bloque:

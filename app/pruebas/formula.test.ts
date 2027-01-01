@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { dibujar, dudoso, LatexNoValido, problema } from "../src/formula";
-import { ORDENES } from "../src/ordenes";
+import { MACROS, ORDENES } from "../src/ordenes";
 
 test("explica qué está mal", () => {
   const casos: [string, RegExp][] = [
@@ -44,7 +44,7 @@ test("KaTeX conoce casi todas las órdenes admitidas", async () => {
     if (estructura.test(o)) return false;
     return ["", "{a}", "{a}{b}"].every((resto) => {
       try {
-        katex.renderToString(`\\${o}${resto}`, { throwOnError: true, strict: false });
+        katex.renderToString(`\\${o}${resto}`, { throwOnError: true, strict: false, macros: { ...MACROS } });
         return false;
       } catch {
         return true;

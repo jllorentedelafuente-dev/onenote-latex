@@ -120,6 +120,17 @@ def test_convierte_una_pagina_y_no_la_repite(tmp_path):
     assert m.leidos == [1]
 
 
+def test_si_cambian_las_reglas_se_rehace_sin_volver_a_leer(tmp_path, monkeypatch):
+    m = Mundo(tmp_path, p1=caja(0))
+    m.pasar()
+    antes = m.indice()["p1"]
+    monkeypatch.setattr(cola, "REGLAS", cola.REGLAS + 1)
+    m.pasar()
+    ahora = m.indice()["p1"]
+    assert ahora["version"] != antes["version"] and ahora["cambio"] == antes["cambio"]
+    assert m.leidos == [1] and m.archivo("p1")
+
+
 def test_ruta_de_una_seccion_anidada(tmp_path):
     m = Mundo(tmp_path)
     m.onenote.poner("p", caja(0), seccion="s2")

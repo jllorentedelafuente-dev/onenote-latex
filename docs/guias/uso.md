@@ -24,6 +24,10 @@ se copia tal cual, y el texto de fuera se lee solo en la siguiente sincronizaci�
 Después puedes corregirlo como cualquier otro. Si no quieres esperar, pulsa **Prefiero escribir yo el texto**. **Volver a
 juntar** lo deshace.
 
+**Dudas que se repiten.** Si la misma duda sale varias veces en una página (por ejemplo, θ o 0), aparece arriba del todo en
+**Revisar**. Elige el símbolo correcto y se cambia en todas a la vez; con **Otro…** puedes escribir uno distinto. Si te
+equivocas, **Deshacer**.
+
 **Compartir.** El PDF y el LaTeX salen limpios, sin las interrogaciones de las dudas: esas solo se ven dentro de la app.
 
 **Juntar varias páginas en un PDF.** En la lista, pulsa **Seleccionar** y marca las páginas; puedes cambiar de sección sin perder

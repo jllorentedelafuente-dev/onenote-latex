@@ -1,5 +1,5 @@
 /** Comprueba y dibuja LaTeX. Lo que aquí se acepta debe aceptarlo también el programa del PDF. */
-import { ENTORNOS, ORDENES } from "./ordenes";
+import { ENTORNOS, MACROS, ORDENES } from "./ordenes";
 import type { Elemento, Tipo } from "./datos";
 
 export class LatexNoValido extends Error {}
@@ -80,6 +80,7 @@ export async function dibujar(donde: HTMLElement, tipo: Tipo, texto: string): Pr
         throwOnError: true,
         trust: false,
         strict: false,
+        macros: { ...MACROS },
         maxSize: 20,
         maxExpand: 200,
       });

@@ -156,7 +156,8 @@ export function esCorrecciones(x: unknown): x is Correcciones {
 
 /** El recuadro tal como quedará: lo corregido manda sobre lo leído. `partes` es lo leído del texto separado de su dibujo. */
 export function vigente(huella: string, leido: Recuadro, c: Correcciones, partes: Record<string, Recuadro> = {}): Recuadro {
-  const corregido = c.recuadros[huella];
+  const guardado = c.recuadros[huella];
+  const corregido = guardado && alDia(guardado, leido);
   if (!corregido?.renglones.some((f) => f.elementos.some((e) => e.leer && partes[e.leer]))) return corregido ?? leido;
   const poner = (e: Elemento): Elemento[] => {
     const leidos = e.leer && partes[e.leer]?.renglones.flatMap((f) => f.elementos);
@@ -164,6 +165,25 @@ export function vigente(huella: string, leido: Recuadro, c: Correcciones, partes
     return leidos.map((x, i) => ({ ...x, separado: e.separado, ...(i ? {} : { original: e.original }) }));
   };
   return { ...corregido, renglones: corregido.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap(poner) })) };
+}
+
+const claro = (e: Elemento) => e.confianza >= 0.9;
+
+/** En un recuadro corregido, lo que no se ha tocado sigue a la lectura si esta ya es clara (`actualizar` en correcciones.py). */
+function alDia(corregido: Recuadro, leido: Recuadro): Recuadro {
+  const clave = (t: Trazo) => JSON.stringify([t.color, t.puntos]);
+  const leidos = leido.renglones.flatMap((f) => f.elementos).filter((e) => e.trazos.length).map((e) => ({ e, suyos: e.trazos.map(clave) }));
+  const poner = (e: Elemento): Elemento[] => {
+    if (e.revisado || e.leer || !e.trazos.length || (e.texto && claro(e)) || e.tipo === "dibujo") return [e];
+    const suyos = new Set(e.trazos.map(clave));
+    const nuevos = leidos.filter((x) => x.suyos.every((t) => suyos.has(t)));
+    if (new Set(nuevos.flatMap((x) => x.suyos)).size !== suyos.size) return [e];
+    const clara = nuevos.every(({ e: x }) => claro(x) && (x.texto || x.tipo === "dibujo"));
+    return clara || (!e.texto && nuevos.some(({ e: x }) => x.texto)) ? nuevos.map((x) => x.e) : [e];
+  };
+  const renglones = corregido.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap(poner) }));
+  const igual = renglones.every((f, i) => f.elementos.length === corregido.renglones[i]!.elementos.length && f.elementos.every((e, k) => e === corregido.renglones[i]!.elementos[k]));
+  return igual ? corregido : { ...corregido, renglones };
 }
 
 export function corregir(e: Elemento, tipo: Tipo, texto: string, recorte = e.recorte): Elemento {

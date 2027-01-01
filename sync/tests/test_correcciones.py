@@ -2,7 +2,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from notas_inventadas import formula, letra, recuadro
+from notas_inventadas import formula, inkml, letra, recuadro
 from test_cola import HOY, Mundo, caja, sin_latex  # noqa: F401
 
 from onenote_latex.claude import LimiteAlcanzado
@@ -11,7 +11,7 @@ from onenote_latex.correcciones import recuperar
 from onenote_latex.documento import Bloque, Elemento, Renglon
 from onenote_latex.lector_claude import Leida, Texto
 from onenote_latex.pagina import _montar_parte, convertir
-from onenote_latex.tinta import Trazo
+from onenote_latex.tinta import Trazo, leer
 from onenote_latex.transcripcion import elemento, guardar
 
 
@@ -334,6 +334,59 @@ def test_un_texto_separado_en_varias_lineas_sigue_siendo_uno():
         ("frase", "a) la bola cae", 0.8, "a) la bola cal", 2),
         ("formula", "v=1", 1.0, "", 1),
     ]
+
+
+def test_lo_que_no_se_pudo_leer_se_reintenta_y_llega_a_un_recuadro_ya_corregido():
+    ilegible = lambda ejercicios: [[[Leida(p.trazos, None) for p in f] for f in e] for e in ejercicios]  # noqa: E731
+    tinta = leer(inkml(caja(0)))
+    _, antes = convertir(tinta, ilegible)
+    [(huella, b)] = antes.items()
+    assert all(not e.texto for r in b.renglones for e in r.elementos)
+    vistos = []
+
+    def lector(ejercicios):
+        vistos.append(len(ejercicios))
+        return [[[Leida(p.trazos, Texto("formula", "x=1"), True) for p in f] for f in e] for e in ejercicios]
+
+    # sin permiso para leer, todo sigue igual
+    assert convertir(tinta, lector, antes, releer=False)[1] == antes
+    corregida = {huella: replace(b, nombre="P7")}
+    bloques, ahora = convertir(tinta, lector, antes, corregidas=corregida)
+    textos = [e.texto for r in bloques[0].renglones for e in r.elementos]
+    assert bloques[0].nombre == "P7" and textos and set(textos) == {"x=1"}
+    assert vistos == [sum(len(r.elementos) for r in b.renglones)]
+    convertir(tinta, lector, ahora, corregidas=corregida)
+    assert len(vistos) == 1  # ya leído
+
+
+def test_una_duda_guardada_desaparece_con_las_reglas_nuevas_sin_leer():
+    def lector(_):
+        raise AssertionError
+
+    tinta = leer(inkml(caja(0)))
+    _, base = convertir(
+        tinta, lambda es: [[[Leida(p.trazos, Texto("formula", "x")) for p in f] for f in e] for e in es]
+    )
+    [(huella, b)] = base.items()
+
+    def con(texto, otra, **mas):
+        cambio = lambda e: replace(e, texto=texto, otra=otra, confianza=0.8, **mas)  # noqa: E731
+        return {
+            huella: replace(
+                b, renglones=tuple(replace(r, elementos=tuple(map(cambio, r.elementos))) for r in b.renglones)
+            )
+        }
+
+    def sale(leidas, corregidas=None):
+        bloques, _ = convertir(tinta, lector, leidas, corregidas=corregidas)
+        return {(e.texto, e.confianza) for r in bloques[0].renglones for e in r.elementos}
+
+    assert sale(con("x=>y", r"x\Rightarrow y")) == {(r"x\Rightarrow y", 1.0)}
+    assert sale(con("v", "V")) == {("v", 0.8)}
+    # también en un recuadro corregido, salvo en lo que ha tocado el usuario
+    falsa = con(r"\sin x", "sin x")
+    assert sale(falsa, falsa) == {(r"\sin x", 1.0)}
+    assert sale(falsa, con("z", "", revisado=True)) == {("z", 0.8)}
 
 
 def test_un_nombre_de_parte_raro_no_se_admite():

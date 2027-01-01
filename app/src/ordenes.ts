@@ -19,11 +19,27 @@ export const ORDENES = new Set(
     overset underset stackrel substack binom boxed cancel
     mathbb mathcal mathbf mathrm mathit mathfrak mathscr boldsymbol text textbf textit rm bf displaystyle
     textstyle limits nolimits quad qquad begin end hline
+    swarrow nwarrow leadsto hookrightarrow hookleftarrow longleftarrow longleftrightarrow Longleftarrow
+    Longleftrightarrow longmapsto leftharpoonup leftharpoondown rightharpoondown rightleftharpoons
+    leftrightharpoons rightrightarrows leftrightarrows upuparrows downdownarrows curvearrowright curvearrowleft
+    circlearrowleft circlearrowright rightsquigarrow updownarrow Updownarrow nleftarrow nLeftarrow
+    nleftrightarrow nLeftrightarrow multimap xleftarrow lightning
+    top bot vdash dashv models vDash prec succ preceq succeq lesssim gtrsim lll ggg asymp doteq triangleq nsim
+    ncong nless ngtr nleq ngeq leqslant geqslant subsetneq supsetneq nsubseteq nsupseteq sqcup sqcap uplus
+    biguplus bigoplus bigotimes bigvee bigwedge coprod odot ominus oslash measuredangle sphericalangle
+    varpropto hslash Box Diamond diamond lozenge blacksquare bigstar checkmark complement mho wp imath jmath
+    flat sharp natural surd backslash colon smile frown bowtie dag ddag amalg wr rtimes ltimes coth deg hom Pr
+    bigtriangleup bigtriangledown triangledown triangleleft triangleright blacktriangle nparallel varkappa beth
+    mathring acute grave breve check overleftarrow overleftrightarrow dbinom tbinom cfrac bcancel xcancel
+    mathsf mathtt pmod
   `
     .trim()
     .split(/\s+/),
 );
 
 export const ENTORNOS = new Set(
-  "matrix pmatrix bmatrix vmatrix Vmatrix cases array aligned".split(" "),
+  "matrix pmatrix bmatrix vmatrix Vmatrix Bmatrix smallmatrix gathered cases array aligned".split(" "),
 );
+
+/** Lo que el PDF define por su cuenta y KaTeX no conoce. */
+export const MACROS = { "\\lightning": "\\text{↯}" };

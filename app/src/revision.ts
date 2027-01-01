@@ -10,12 +10,13 @@ import {
   type Recuadro,
   type Tipo,
 } from "./datos";
-import { dibujar, dudoso, LatexNoValido } from "./formula";
+import { dibujar, dudoso, LatexNoValido, problema } from "./formula";
 import { recortar } from "./recortar";
+import { repetidas, resolver, type Duda } from "./repetidas";
 import { juntar, marcoInicial, repartir, separar } from "./separar";
 
-/** Guarda un recuadro corregido. Lanza un error si no se ha podido. */
-export type Guardar = (huella: string, r: Recuadro) => Promise<void>;
+/** Guarda los recuadros corregidos, por su huella. Lanza un error si no se ha podido. */
+export type Guardar = (cambios: Record<string, Recuadro>) => Promise<void>;
 
 /** «mixto» solo existe en la ventana: al guardar se separa en un texto y un dibujo. */
 type Modo = Tipo | "mixto";
@@ -46,6 +47,7 @@ function lectura(e: Pick<Elemento, "tipo" | "texto" | "trazos" | "recorte" | "le
 export function revision(leidos: Record<string, Recuadro>, correcciones: Correcciones, guardar: Guardar, partes?: Record<string, Recuadro>): HTMLElement {
   const raiz = h("div", { class: "revision", tabindex: "0", role: "region", "aria-label": "Revisión" });
   let soloDudas = true;
+  let hecho: { texto: string; antes: Record<string, Recuadro> } | null = null; // lo último resuelto de golpe
 
   const pintar = () => {
     const arriba = raiz.scrollTop;
@@ -70,6 +72,7 @@ export function revision(leidos: Record<string, Recuadro>, correcciones: Correcc
       : "No quedan dudas. Toca cualquier expresión si ves un error.";
     raiz.replaceChildren(
       h("header", { class: "revision-cabecera" }, h("p", {}, resumen), filtro),
+      panel(recuadros),
       ...recuadros
         .map(([huella, r], i) => ({ huella, r, i }))
         .filter(({ r }) => !soloDudas || r.anterior || elementos(r).some(dudoso))
@@ -78,11 +81,59 @@ export function revision(leidos: Record<string, Recuadro>, correcciones: Correcc
     raiz.scrollTop = arriba;
   };
 
-  const cambiar = async (huella: string, r: Recuadro) => {
-    const nuevo: Recuadro = { ...r, anterior: "", fecha: new Date().toISOString() };
-    await guardar(huella, nuevo);
-    correcciones.recuadros[huella] = nuevo;
+  const cambiarVarios = async (cambios: Record<string, Recuadro>) => {
+    const fecha = new Date().toISOString();
+    const nuevos = Object.fromEntries(Object.entries(cambios).map(([huella, r]) => [huella, { ...r, anterior: "", fecha }]));
+    await guardar(nuevos);
+    Object.assign(correcciones.recuadros, nuevos);
     pintar();
+  };
+  const cambiar = (huella: string, r: Recuadro) => {
+    hecho = null; // deshacer lo de antes se llevaría por delante este cambio
+    return cambiarVarios({ [huella]: r });
+  };
+
+  /** Las dudas que se repiten, para resolver cada una en toda la página a la vez. */
+  const panel = (recuadros: (readonly [string, Recuadro])[]): HTMLElement | "" => {
+    const todos = recuadros.flatMap(([, r]) => elementos(r));
+    const dudas = repetidas(todos);
+    if (!dudas.length && !hecho) return "";
+    const error = h("p", { class: "error", role: "alert" });
+    const intentar = async (cambios: Record<string, Recuadro>, despues: typeof hecho) => {
+      const previo = hecho;
+      hecho = despues;
+      try {
+        await cambiarVarios(cambios);
+      } catch (e) {
+        hecho = previo;
+        error.textContent = motivo(e);
+      }
+    };
+    const aplicar = async (duda: Duda, nuevo: string) => {
+      const cambios: Record<string, Recuadro> = {};
+      const antes: Record<string, Recuadro> = {};
+      let cuantas = 0;
+      for (const [huella, r] of recuadros) {
+        const renglones = r.renglones.map((f) => ({ ...f, elementos: f.elementos.map((e) => resolver(e, duda, nuevo)) }));
+        const suyas = renglones.flatMap((f, i) => f.elementos.filter((e, k) => e !== r.renglones[i]!.elementos[k])).length;
+        if (!suyas) continue;
+        cuantas += suyas;
+        [cambios[huella], antes[huella]] = [{ ...r, renglones }, r];
+      }
+      if (!cuantas) return void (error.textContent = "Ese símbolo no se puede poner ahí. Corrígelas una a una.");
+      await intentar(cambios, { texto: `Cambiado en ${cuantas} ${cuantas === 1 ? "expresión" : "expresiones"}.`, antes });
+    };
+    return h(
+      "section",
+      { class: "recuadro repetidas", "aria-label": "Dudas que se repiten" },
+      hecho &&
+        h("p", { class: "hecho", role: "status" }, `${hecho.texto} `, boton("Deshacer", () => hecho && void intentar(hecho.antes, null), "enlace")),
+      dudas.length > 0 && h("h3", {}, "Dudas que se repiten"),
+      dudas.length > 0 && h("p", { class: "nota" }, "Elige qué símbolo es y se cambia en todas a la vez."),
+      error,
+      dudas.length > 0 &&
+        h("ul", {}, ...dudas.map((d) => repetida(d, d.donde.map((i) => todos[i]!), (nuevo) => aplicar(d, nuevo)))),
+    );
   };
 
   const tarjeta = (huella: string, r: Recuadro, i: number) => {
@@ -166,6 +217,72 @@ export function revision(leidos: Record<string, Recuadro>, correcciones: Correcc
 
   pintar();
   return raiz;
+}
+
+/** Un símbolo suelto, tal como se imprime. */
+function signo(latex: string): HTMLElement {
+  const sitio = h("span", { class: "signo" }, latex);
+  dibujar(sitio, "formula", latex).catch(() => {});
+  return sitio;
+}
+
+function repetida(d: Duda, donde: Elemento[], elegir: (nuevo: string) => Promise<void>): HTMLElement {
+  const fila = h("li", {});
+  const con = async (nuevo: string) => {
+    const botones = [...fila.querySelectorAll("button")];
+    botones.forEach((b) => (b.disabled = true));
+    await elegir(nuevo);
+    botones.forEach((b) => (b.disabled = false));
+  };
+  const error = h("p", { class: "error", role: "alert" });
+  const caja = h("input", {
+    type: "text",
+    "aria-label": "Otro símbolo, en LaTeX",
+    placeholder: "\\theta",
+    autocapitalize: "off",
+    autocomplete: "off",
+    autocorrect: "off",
+    spellcheck: "false",
+  });
+  const otro = h(
+    "form",
+    {
+      class: "otro",
+      hidden: true,
+      onsubmit: (suceso: Event) => {
+        suceso.preventDefault();
+        const nuevo = caja.value.trim().replace(/^\/(?=[A-Za-z]{2})/, "\\");
+        error.textContent = problema("formula", nuevo);
+        if (!error.textContent) void con(nuevo);
+      },
+    },
+    caja,
+    h("button", { type: "submit", class: "secundario" }, "Cambiar todas"),
+  );
+  const abrirOtro = boton("Otro…", () => {
+    otro.hidden = !otro.hidden;
+    if (!otro.hidden) caja.focus();
+  }, "enlace");
+  const ver = h("details", {}, h("summary", {}, "Ver dónde"));
+  ver.addEventListener("toggle", () => {
+    if (ver.open && ver.children.length === 1) ver.append(...donde.map((e) => h("div", { class: "papel" }, tinta(e.trazos, "Tinta original"))));
+  });
+  fila.append(
+    h(
+      "div",
+      { class: "opciones" },
+      h("span", { class: "veces" }, `${d.veces} veces`),
+      ...d.opciones.map((s) => {
+        const b = h("button", { type: "button", class: "secundario", "aria-label": `En todas: ${s}`, onclick: () => void con(s) }, signo(s));
+        return b;
+      }),
+      abrirOtro,
+    ),
+    otro,
+    error,
+    ver,
+  );
+  return fila;
 }
 
 function motivo(e: unknown): string {

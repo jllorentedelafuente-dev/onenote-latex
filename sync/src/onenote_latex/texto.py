@@ -34,7 +34,7 @@ _SIGNOS = (
     "∇ nabla ∫ int ∮ oint ∑ sum ∏ prod √ surd ∈ in ∉ notin ∋ ni ⊂ subset ⊆ subseteq ⊃ supset "
     "⊇ supseteq ∪ cup ∩ cap ∅ emptyset ∀ forall ∃ exists ¬ neg ∧ wedge ∨ vee ⊕ oplus ⊗ otimes "
     "⊥ perp ∥ parallel ∠ angle ∴ therefore ∵ because ⋅ cdot ∘ circ ∙ bullet ⋯ cdots ⟨ langle "
-    "⟩ rangle ℏ hbar ′ prime ★ bigstar ☐ square ☑ boxtimes ✓ checkmark ✔ checkmark − - ∗ ast"
+    "⟩ rangle ℏ hbar ′ prime ★ bigstar ☐ square ☑ boxtimes ✓ checkmark ✔ checkmark ↯ lightning − - ∗ ast"
 )
 _SIMBOLOS = {
     k: rf"\ensuremath{{{v if v == '-' else chr(92) + v}}}"

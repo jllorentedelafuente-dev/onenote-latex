@@ -7,13 +7,16 @@ forman cada expresión: así un corte malo no estropea la lectura y se sabe qué
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from typing import Protocol
 
 from .arbitraje import comparable
-from .documento import formula_valida, frase_valida
+from .contenido import FUNCIONES
+from .documento import formula_valida, frase_valida, sin_ordenes_desconocidas
 from .hojas import Pieza, Presentacion, hojas, otro_color, principal
 from .tinta import Trazo
 
@@ -52,7 +55,8 @@ Notación:
 - Un bucle seguido de una raya larga horizontal es \lim, con lo que haya debajo como índice.
 - Un aspa entre dos vectores, o entre \nabla y un vector, es \times y no la letra x.
 - Una raya recta encima de una letra es \bar. Es \vec solo si se le ve punta de flecha.
-- Usa \begin{cases} para llaves y \begin{pmatrix} para matrices, y \Rightarrow para una flecha doble.
+- Usa \begin{cases} para llaves y \begin{pmatrix} para matrices.
+- Un = seguido de una punta > suelta, que a veces parece un 2 o un 7, es la flecha \Rightarrow. Nunca «=>».
 - Flecha con letras encima: \overset{L}{\rightarrow}. Flecha tachada: \overset{L}{\nrightarrow}.
 - Lo cruzado por una raya roja está tachado: \cancel{lo tachado}. La raya roja no es un símbolo.
 - Lo escrito en verde va dentro de \textcolor{green}{...}. Si no hay nada verde, no uses colores.
@@ -105,6 +109,7 @@ class _Linea:
     renglon: int
     numeros: tuple[int, ...]
     texto: Texto
+    incompleta: bool = False  # tenía algún símbolo que no se sabe componer
 
 
 class _Pagina:
@@ -166,24 +171,33 @@ def _lectura(
     ejemplo = _MUESTRA.format(len(muestra[0]), muestra[1]) if muestra[0] else ""
     lineas: list[_Linea] = []
     faltan = set(pagina.piezas)
-    for _ in range(2):  # lo que falte o no valga se vuelve a pedir una sola vez
+    avisos = ""
+    for intento in range(2):  # lo que falte o no valga se vuelve a pedir una sola vez
         if not faltan:
             break
         respuesta = claude.preguntar(
             instrucciones,
             [*muestra[0], *pagina.hojas(faltan, forma.presentacion)],
-            f"{ejemplo}Transcribe los recuadros {', '.join(map(str, sorted(faltan)))}.",
+            f"{ejemplo}Transcribe los recuadros {', '.join(map(str, sorted(faltan)))}.{avisos}",
             forma.modelo,
         )
-        nuevas = entender(respuesta, faltan, pagina)
+        nuevas = entender(respuesta, faltan, pagina, aprovechar=intento > 0)
         salto = max((x.renglon for x in lineas), default=0)
-        lineas += [_Linea(x.renglon + salto, x.numeros, x.texto) for x in nuevas]
+        lineas += [replace(x, renglon=x.renglon + salto) for x in nuevas]
         faltan -= {n for x in nuevas for n in x.numeros}
+        raras = sorted(set(sin_ordenes_desconocidas(respuesta)[1]) - {"textcolor"})
+        if raras:
+            avisos = " No se admiten estas órdenes, usa otras: " + ", ".join("\\" + o for o in raras) + "."
     return lineas
 
 
-def entender(respuesta: str, faltan: Iterable[int], pagina: _Pagina) -> list[_Linea]:
-    """Solo lo que tiene la forma pedida y es seguro de componer. Lo demás se ignora."""
+def entender(
+    respuesta: str, faltan: Iterable[int], pagina: _Pagina, aprovechar: bool = False
+) -> list[_Linea]:
+    """Solo lo que tiene la forma pedida y es seguro de componer. Lo demás se ignora.
+
+    Con `aprovechar`, un símbolo desconocido no echa a perder toda su expresión: se quita y queda en duda.
+    """
     libres = set(faltan)
     salida: list[_Linea] = []
     for linea in respuesta.splitlines():
@@ -195,14 +209,40 @@ def entender(respuesta: str, faltan: Iterable[int], pagina: _Pagina) -> list[_Li
             continue
         if len({pagina.de[n] for n in numeros}) != 1:
             continue
-        texto = _con_su_color(m[4].strip(), pagina.otro(numeros)[1])
+        texto = _con_su_color(con_flechas(m[4].strip()), pagina.otro(numeros)[1])
         if m[3] == "f":
             texto = _BORDES.sub("", texto.strip("$"))
+        elif m[3] == "t":
+            texto = con_flechas_de_texto(texto)
         valido = {"f": formula_valida, "t": frase_valida, "d": lambda _: True}[m[3]]
+        incompleta = aprovechar and not valido(texto)
+        if incompleta:
+            color = "textcolor"
+            texto = sin_ordenes_desconocidas(texto.replace("\\" + color, "\0"))[0].replace("\0", "\\" + color)
+            texto = texto.replace("$ $", "").strip()
         if valido(texto):
             libres -= set(numeros)
-            salida.append(_Linea(int(m[1]), numeros, Texto(_TIPOS[m[3]], "" if m[3] == "d" else texto)))
+            dicho = Texto(_TIPOS[m[3]], "" if m[3] == "d" else texto)
+            salida.append(_Linea(int(m[1]), numeros, dicho, incompleta))
     return salida
+
+
+_IFF = re.compile(r"(?:<\s*=\s*>|⇔|⟺)\s*")
+_IMPLICA = re.compile(r"(?:=\s*(?:>|\\gt(?![A-Za-z]))|⇒|⟹)\s*")
+
+
+def con_flechas(latex: str) -> str:
+    """Un «=>» copiado signo a signo es la flecha de una implicación: nada más se escribe así."""
+    return _IMPLICA.sub(r"\\Rightarrow ", _IFF.sub(r"\\Leftrightarrow ", latex))
+
+
+def con_flechas_de_texto(texto: str) -> str:
+    """En un texto, una flecha que haya quedado fuera de los signos $ va entre ellos."""
+    flecha = re.compile(r"\\(?:Rightarrow|Leftrightarrow)(?![A-Za-z])")
+    partes = texto.split("$")
+    if len(partes) % 2 == 0:
+        return texto
+    return "$".join(flecha.sub(lambda m: f"${m[0]}$", p) if i % 2 == 0 else p for i, p in enumerate(partes))
 
 
 def _con_su_color(texto: str, color: str | None) -> str:
@@ -222,18 +262,20 @@ def _comparar(pagina: _Pagina, primera: list[_Linea], segunda: list[_Linea]) -> 
     for lado, lineas in enumerate((primera, segunda)):
         for x in lineas:
             por_grupo.setdefault(grupo[x.numeros[0]], ([], []))[lado].append(x)
-    iguales = {g: _coinciden(a, b) for g, (a, b) in por_grupo.items()}
+    seguras = {x.numeros for a, b in por_grupo.values() for x in _seguras(a, b)}
 
     salida: list[list[list[Leida]]] = [[] for _ in pagina.filas]
     sitio: dict[int, list[Leida]] = {}  # el renglón en el que ha quedado cada trozo
     ultimo: dict[int, int] = {}
     for x in primera:
-        k, g = pagina.de[x.numeros[0]], grupo[x.numeros[0]]
+        k, (a, b) = pagina.de[x.numeros[0]], por_grupo[grupo[x.numeros[0]]]
         if not salida[k] or ultimo[k] != x.renglon:
             salida[k].append([])
         ultimo[k] = x.renglon
-        otra = "" if iguales[g] else " ".join(y.texto.texto for y in por_grupo[g][1])
-        salida[k][-1].append(_leida(pagina, x.numeros, x.texto, iguales[g], otra))
+        segura = x.numeros in seguras
+        otra = "" if segura else " ".join(y.texto.texto for y in b)
+        texto = _mejor_repartida(x.texto, b[0].texto) if segura and len(a) == len(b) == 1 else x.texto
+        salida[k][-1].append(_leida(pagina, x.numeros, texto, segura, otra))
         sitio |= dict.fromkeys(x.numeros, salida[k][-1])
     sueltas = [(x.numeros, x.texto) for x in solo_segunda]
     sueltas += [((n,), None) for n in pagina.piezas if n not in leidos]
@@ -261,32 +303,73 @@ def _grupos(numeros: Iterable[int], lineas: Iterable[_Linea]) -> Mapping[int, in
     return jefe
 
 
-def _coinciden(a: list[_Linea], b: list[_Linea]) -> bool:
+def _seguras(a: list[_Linea], b: list[_Linea]) -> list[_Linea]:
+    """Las expresiones de la primera lectura en las que no hay ninguna diferencia con la segunda.
+
+    Si cada lectura las ha juntado de una manera, solo queda en duda la que tiene algo distinto.
+    """
+    if any(x.incompleta for x in (*a, *b)):
+        return []
     if len(a) == len(b) == 1:
-        return equivalen(a[0].texto, b[0].texto)
+        return a if equivalen(a[0].texto, b[0].texto) else []
     if {n for x in a for n in x.numeros} != {n for x in b for n in x.numeros}:
-        return False
+        return []
     if any(x.texto.tipo == DIBUJO for x in (*a, *b)):
-        return all(x.texto.tipo == DIBUJO for x in (*a, *b))
+        return a if all(x.texto.tipo == DIBUJO for x in (*a, *b)) else []
     titulo = _en_mayusculas(*(x.texto for x in (*a, *b)))
-    return "".join(_seguido(x.texto, titulo) for x in a) == "".join(_seguido(x.texto, titulo) for x in b)
+    partes = [_simbolos(x.texto, titulo) for x in a]
+    una, otra = [s for p in partes for s in p], [s for x in b for s in _simbolos(x.texto, titulo)]
+    cambios = [c for c in SequenceMatcher(None, una, otra, False).get_opcodes() if c[0] != "equal"]
+    salida, desde = [], 0
+    for x, p in zip(a, partes, strict=True):
+        hasta = desde + len(p)
+        # algo que falta justo en el borde puede ser de cualquiera de las dos
+        if not any(
+            i <= hasta and j >= desde if i == j else i < hasta and j > desde for _, i, j, *_ in cambios
+        ):
+            salida.append(x)
+        desde = hasta
+    return salida
 
 
 def equivalen(a: Texto, b: Texto) -> bool:
     titulo = _en_mayusculas(a, b)
     if a.tipo == b.tipo == FORMULA:
-        return _visto(a.texto) == _visto(b.texto)
+        return _visto(a.texto) == _visto(b.texto) or _mismos_casos(a.texto, b.texto)
     if a.tipo == b.tipo:
-        return _palabras(a.texto, titulo) == _palabras(b.texto, titulo)
+        return _palabras(a.texto, titulo) == _palabras(b.texto, titulo) or _mismos_casos(a.texto, b.texto)
     if DIBUJO in (a.tipo, b.tipo):
         return False
     # la misma expresión puede verse como fórmula o como texto («F12.»)
-    return _seguido(a, titulo) == _seguido(b, titulo)
+    return "".join(_simbolos(a, titulo)) == "".join(_simbolos(b, titulo))
+
+
+_REPARTO = re.compile(r"\\begin\s*\{\s*cases\s*\}|\\end\s*\{\s*cases\s*\}|\\\\|&")
+
+
+def _mismos_casos(a: str, b: str) -> bool:
+    """Una llave con sus condiciones dentro o detrás: los símbolos son los mismos, en otro orden."""
+    if not all(len(re.findall(r"\\begin\s*\{\s*cases", x)) == 1 for x in (a, b)):
+        return False
+    una, otra = ("".join(_visto(_REPARTO.sub(" ", x.replace("$", " ")))) for x in (a, b))
+    return Counter(una) == Counter(otra)
+
+
+def _mejor_repartida(a: Texto, b: Texto) -> Texto:
+    """De dos llaves iguales, la que tiene cada condición en su fila."""
+    return b if r"\begin{cases}" in a.texto and b.texto.count("&") > a.texto.count("&") else a
 
 
 def _en_mayusculas(*textos: Texto) -> bool:
     """Un título en mayúsculas pequeñas: usarlas o no es cosa de cada lectura, no una duda."""
     return any(x.tipo == FRASE and re.search(r"[A-ZÁÉÍÓÚÜÑ]{4}", _COLOR.sub("", x.texto)) for x in textos)
+
+
+_FUNCION = re.compile(
+    rf"(?<!\S)({'|'.join(' '.join(f) for f in (*FUNCIONES, 'ln', 'lim', 'max', 'min', 'det'))})(?!\S)"
+)
+_ROTULO = re.compile(r"^\s*([A-Z]{1,2}\s*\d+)[\s.]*(?:\\cdot(?=\s*[a-h]\s*\)))?")  # «P2. · a)»
+_VINETA = re.compile(r"^\s*(?:\\(?:cdot|bullet)(?![A-Za-z])|[·•])\s*")
 
 
 def _visto(latex: str) -> tuple[str, ...]:
@@ -295,13 +378,16 @@ def _visto(latex: str) -> tuple[str, ...]:
     t = re.sub(r"\\(?:vec|overline)(?![A-Za-z])", r"\\bar", t)
     # el subíndice, dentro o fuera del acento
     t = re.sub(r"\\(hat|bar)\{(\\?[A-Za-z]+)(_(?:\w|\{[^{}]*\}|\\[A-Za-z]+))\}", r"\\\1{\2}\3", t)
-    return comparable(t)
+    t = _ROTULO.sub(r"\1 ", _VINETA.sub("", con_flechas(t)))  # la viñeta de una lista
+    t = re.sub(r"``|''|[“”]|\^\{\\prime\s*\\prime\}", '"', t) if re.search(r"``|[\"“]", t) else t
+    # «sin» letra a letra o como función
+    return tuple(_FUNCION.sub(lambda m: "\\" + m[1].replace(" ", ""), " ".join(comparable(t))).split())
 
 
 def _palabras(texto: str, titulo: bool) -> list[tuple[str, ...]]:
     """Las palabras tal cual y las fórmulas por lo que se ve."""
     salida: list[tuple[str, ...]] = []
-    for i, p in enumerate(texto.split("$")):
+    for i, p in enumerate(re.sub(r"\$\s*\\lightning\s*\$", "↯", texto).split("$")):
         if i % 2:
             salida.append(_visto(p))
         else:
@@ -309,7 +395,47 @@ def _palabras(texto: str, titulo: bool) -> list[tuple[str, ...]]:
     return salida
 
 
-def _seguido(x: Texto, titulo: bool) -> str:
+def _simbolos(x: Texto, titulo: bool) -> list[str]:
     if x.tipo == FORMULA:
-        return "".join(_visto(x.texto))
-    return "".join(s for grupo in _palabras(x.texto, titulo) for s in grupo)
+        return list(_visto(x.texto))
+    return [s for grupo in _palabras(x.texto, titulo) for s in grupo]
+
+
+def arreglar(tipo: str, texto: str) -> str:
+    """Lo leído antes de saber que un «=>» es una flecha."""
+    nuevo = con_flechas(texto)
+    if nuevo == texto:
+        return texto
+    return con_flechas_de_texto(nuevo) if tipo == FRASE else nuevo.strip()
+
+
+IGUAL_FORMA = frozenset("ckopsuvwxz")  # la mayúscula solo se distingue por el tamaño
+MUCHAS = 5
+
+
+def letras(tipo: str, texto: str) -> Counter[str]:
+    """Cuántas veces sale cada una de esas letras como símbolo."""
+    simbolos = _visto(texto) if tipo == FORMULA else [s for p in texto.split("$")[1::2] for s in _visto(p)]
+    return Counter(s for s in simbolos if s.lower() in IGUAL_FORMA)
+
+
+def por_el_tamano(tipo: str, texto: str, otra: str, pagina: Counter[str]) -> str:
+    """Si solo dudan entre mayúscula y minúscula, la lectura que usa la que siempre se escribe en la página.
+
+    Vacío si hay cualquier otra diferencia, o si la página no lo deja claro.
+    """
+    if tipo != FORMULA or not texto or not otra:
+        return ""
+    a, b = _visto(texto), _visto(otra)
+    distintos = [(x, y) for x, y in zip(a, b, strict=False) if x != y]
+    if len(a) != len(b) or any(x.lower() != y.lower() or x.lower() not in IGUAL_FORMA for x, y in distintos):
+        return ""
+    for lectura, suyas, ajenas in ((texto, 0, 1), (otra, 1, 0)):
+        if distintos and all(pagina[d[suyas]] >= MUCHAS and not pagina[d[ajenas]] for d in distintos):
+            return lectura
+    return ""
+
+
+def reevaluar(tipo: str, texto: str, otra: str) -> bool:
+    """Si una duda guardada ya no lo es con las reglas de ahora."""
+    return bool(texto and otra) and equivalen(Texto(tipo, texto), Texto(tipo, otra))
