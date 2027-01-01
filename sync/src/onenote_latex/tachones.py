@@ -21,6 +21,7 @@ LARGO_RAYA = 200  # centésimas de milímetro
 TACHA_CORTA = 150  # largo mínimo de la raya que tacha lo que se acaba de escribir
 SOBRESALE = 1.5  # esa raya es así de larga respecto a lo tachado; en una `x` miden parecido
 LETRA_MAX = 900  # más largo no es una letra: al rayar un dibujo se taparían sus líneas
+CRUZADAS = 5  # letras que cruza como poco lo que tacha un renglón entero o una parte larga
 SIGUE = 45  # distancia media a la que un trazo repasa a otro
 PEGADO = 30  # distancia a la que dos trazos seguidos se tocan sin cruzarse
 SIEMPRE_LETRA = 450  # por debajo de esto un trazo puede estar tachado aunque la raya sea corta
@@ -196,6 +197,72 @@ def _rayas(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
     return rayas
 
 
+def _largos(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
+    """Lo que tacha un renglón o una parte larga: una raya, un aspa o un garabato, en cualquier dirección.
+
+    Cruza casi toda la tinta que encuentra a su paso. Un subrayado, una barra de fracción o un círculo que
+    rodea una expresión solo rozan alguna letra.
+    """
+    salida: dict[int, tuple[int, ...]] = {}
+    for i, f in enumerate(formas):
+        if f.lado <= LETRA_MAX:
+            continue
+        letras = [
+            j
+            for j in range(i)
+            if j not in salida and len(formas[j].puntos) > 1 and formas[j].lado <= LETRA_MAX
+        ]
+        bajo = [j for j in letras if _cruza(f, formas[j])]
+        if len(bajo) < CRUZADAS:
+            continue
+        # las letras por las que pasa, se crucen o no; los signos tumbados casi nunca se cruzan
+        alto = sorted(formas[j].y1 - formas[j].y0 for j in bajo)[len(bajo) // 2]
+        paso = [
+            j
+            for j in letras
+            if not formas[j].tumbada and f.x0 <= (formas[j].x0 + formas[j].x1) / 2 <= f.x1
+            if (
+                _hueco(f, formas[j]) <= alto / 2
+                if f.recta >= RECTA
+                else f.y0 <= (formas[j].y0 + formas[j].y1) / 2 <= f.y1
+            )
+        ]
+        # una diagonal muy tendida solo cruza unas cuantas; un subrayado, las que bajan de la línea
+        inclinada = 4 < f.angulo < 176
+        if f.recta >= RECTA:
+            parte = 0.2 if inclinada else 0.45
+        else:  # un círculo que rodea una expresión se cierra; un garabato va y viene
+            parte = 0.6 if math.dist(f.puntos[0], f.puntos[-1]) < f.lado / 5 and f.largo < 4 * f.lado else 0.3
+        if f.recta >= RECTA and not inclinada and not _por_el_medio(f, [formas[j] for j in bajo]):
+            continue
+        if len(set(bajo) & set(paso)) >= len(paso) * parte:
+            salida[i] = tuple(bajo)
+    return salida
+
+
+def _hueco(raya: _Forma, letra: _Forma) -> float:
+    """Distancia en vertical de la raya a la letra, donde la raya pasa por ella."""
+    x = (letra.x0 + letra.x1) / 2
+    huecos = [float("inf")]
+    for (a, b), (c, d) in zip(raya.puntos, raya.puntos[1:], strict=False):
+        if min(a, c) <= x <= max(a, c):
+            y = b if a == c else b + (d - b) * (x - a) / (c - a)
+            huecos.append(max(letra.y0 - y, y - letra.y1, 0))
+    return min(huecos)
+
+
+def _por_el_medio(raya: _Forma, letras: list[_Forma]) -> bool:
+    """Una raya tumbada que pasa por los pies o por el borde de las letras las subraya; no las tacha."""
+    y = (raya.y0 + raya.y1) / 2
+    alturas = sorted((y - f.y0) / max(f.y1 - f.y0, 1) for f in letras)
+    return 0.15 < alturas[len(alturas) // 2] < 0.85
+
+
+def tacha_mucho(trazos: Sequence[Trazo]) -> bool:
+    """Si en esta tinta hay un renglón, o una parte larga, tachado."""
+    return bool(_largos([_forma(t) for t in trazos]))
+
+
 def _alarga_cruz(nuevo: _Forma, viejos: list[_Forma]) -> bool:
     """La curva de abajo añadida más tarde a una `t` repasa su palo; no la sustituye."""
     if len(viejos) != 2:
@@ -253,5 +320,5 @@ def _tapados(formas: list[_Forma], rayas: dict[int, tuple[int, ...]]) -> dict[in
 def limpiar(trazos: Sequence[Trazo]) -> Limpieza:
     """Analiza los trazos de una página, en el orden en que se escribieron."""
     formas = [_forma(t) for t in trazos]
-    rayas = _rayas(formas)
+    rayas = _rayas(formas) | _largos(formas)
     return Limpieza(rayas, _tapados(formas, rayas))

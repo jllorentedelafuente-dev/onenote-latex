@@ -131,6 +131,17 @@ _PLANTILLA = r"""\documentclass[11pt]{article}
     \vrule width \wd\cajamarca height \ht\cajamarca depth \dp\cajamarca}}\box\cajamarca}\fi}
 \newcommand{\resaltahueco}[1]{\textcolor{#1}{\leaders\vrule \alturamarca
   \hskip\fontdimen2\font plus\fontdimen3\font minus\fontdimen4\font}}
+% lo tachado que es largo lleva una raya de esquina a esquina, sin pisar los renglones vecinos ni salirse
+\let\tachacorto\cancel
+\newcommand{\tachar}[2]{\setbox0\hbox{$#1#2$}%
+  \ifdim\wd0>4\dimexpr\ht0+\dp0\relax
+    \edef\tachaA{\the\wd0}\edef\tachaB{\the\ht0}\edef\tachaC{\the\dp0}%
+    \setbox0\hbox{\rlap{\tikz[overlay,baseline=0pt]
+      \draw[line width=.5pt](0,-\tachaC)--(\tachaA,\tachaB);}\box0}%
+    \ifdim\wd0>\dimexpr\linewidth-\hangindent\relax
+      \resizebox{\dimexpr\linewidth-\hangindent\relax}{!}{\box0}\else\box0\fi
+  \else\tachacorto{#2}\fi}
+\renewcommand{\cancel}[1]{\mathpalette\tachar{#1}}
 % el rayo con el que se señala una contradicción
 \newcommand{\lightning}{\mathrel{\tikz[baseline=0pt]\draw[line width=.5pt,->]
   (.5ex,1.8ex)--(0,.8ex)--(.6ex,1ex)--(.1ex,-.2ex);}}
@@ -350,8 +361,13 @@ def frase_valida(texto: str) -> bool:
     return bool(texto.strip()) and texto.count("$") % 2 == 0 and _frase(texto) is not None
 
 
+_TEXTO_TACHADO = re.compile(r"\$\s*\\cancel\s*\{\s*\\text\s*\{([^{}$]*)\}\s*\}\s*\$")
+
+
 def _frase(texto: str) -> str | None:
     """Compone texto con fórmulas entre $ y tramos de otro color. None si algo no está permitido."""
+    # una frase tachada se tacha palabra a palabra, para que pueda ocupar varias líneas
+    texto = _TEXTO_TACHADO.sub(lambda m: " ".join(rf"$\cancel{{\text{{{p}}}}}$" for p in m[1].split()), texto)
     m = _COLOR.search(texto)
     if m and texto.count("$", 0, m.start()) % 2 == 0:
         fin = _cierre(texto, m.end())

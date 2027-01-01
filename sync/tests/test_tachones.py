@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from onenote_latex.tachones import limpiar
+from onenote_latex.tachones import limpiar, tacha_mucho
 
 
 def linea(*puntos, x=0, y=0):
@@ -140,3 +140,44 @@ def test_una_phi_con_el_circulo_sin_cerrar_no_esta_tachada():
     circulo = [(130 + 120 * math.cos(a / 10), 200 + 120 * math.sin(a / 10)) for a in range(0, 54)]
     raya = [(60, 400), (200, 0)]
     assert not limpiar([circulo, raya]).quitar
+
+
+def renglon(n=8):
+    return [t for k in range(n) for t in pi(600 * k)]
+
+
+def zigzag(ancho):
+    return linea(*((x, -40 if k % 2 else 340) for k, x in enumerate(range(-50, ancho, 150))))
+
+
+@pytest.mark.parametrize(
+    "raya",
+    [
+        linea((-100, 150), (4700, 150)),
+        linea((-100, 380), (4700, -60)),
+        linea((-100, -60), (4700, 380)),
+        zigzag(4700),
+    ],
+)
+def test_una_raya_larga_tacha_el_renglon_entero(raya):
+    r = limpiar([*renglon(), raya])
+    assert set(r.rayas) == {24}
+    assert len(r.rayas[24]) >= 5
+    assert tacha_mucho([*renglon(), raya])
+
+
+@pytest.mark.parametrize(
+    "trazo",
+    [
+        linea((-100, 330), (4700, 335)),  # subrayado
+        linea((-100, 295), (4700, 295)),  # pegado a los pies de las letras
+        linea((-100, -60), (4700, -60), (4700, 360), (-100, 360), (-100, -60)),  # recuadro
+        linea((1300, 150), (1900, -80), (3100, -80), (3700, 150), (3100, 380), (1900, 380), (1300, 150)),
+    ],
+)
+def test_subrayar_o_rodear_no_es_tachar(trazo):
+    assert not tacha_mucho([*renglon(), trazo])
+
+
+def test_lo_escrito_despues_de_una_linea_larga_no_esta_tachado():
+    assert not tacha_mucho([linea((-100, 150), (4700, 150)), *renglon()])

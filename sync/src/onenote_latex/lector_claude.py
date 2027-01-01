@@ -59,6 +59,8 @@ Notación:
 - Un = seguido de una punta > suelta, que a veces parece un 2 o un 7, es la flecha \Rightarrow. Nunca «=>».
 - Flecha con letras encima: \overset{L}{\rightarrow}. Flecha tachada: \overset{L}{\nrightarrow}.
 - Lo cruzado por una raya roja está tachado: \cancel{lo tachado}. La raya roja no es un símbolo.
+  Si tacha un renglón entero o lo cubre un garabato rojo, copia igualmente lo que hay debajo: \cancel{toda la
+  fórmula}, o $\cancel{\text{las palabras}}$ en un texto. No es un dibujo.
 - Lo escrito en verde va dentro de \textcolor{green}{...}. Si no hay nada verde, no uses colores.
 - En fórmulas, solo caracteres ASCII y órdenes de amsmath. Sin \left, \right, \big ni espacios como \quad."""
 _MUESTRA = """Las primeras imágenes ({}) son una muestra de esta misma letra, ya transcrita. Úsala solo para

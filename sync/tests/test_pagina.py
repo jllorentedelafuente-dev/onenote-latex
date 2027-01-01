@@ -151,3 +151,28 @@ def test_lo_que_cae_dentro_del_recuadro_de_otro_es_suyo():
     grupos = [set(range(7)), {11, 12, 13}]  # menos de una expresión: se queda
     _reubicar([*largo, *alto], grupos, 200.0)
     assert grupos == [set(range(7)), {11, 12, 13}]
+
+
+def letras_y_raya(tintas=12):
+    letras = [t for k in range(tintas) for t in equis(600 * k, 0)]
+    return letras, Trazo(tuple((x, 200) for x in range(-100, 600 * tintas, 50)), "#E71225")
+
+
+def test_lo_que_tacha_un_renglon_va_en_un_solo_trozo_con_todo_lo_tachado():
+    letras, raya = letras_y_raya()
+    [[pieza]] = trocear([*letras, raya])
+    assert len(pieza.trazos) == 25
+    assert [pieza.trazos[i] for i in pieza.rayas] == [raya]
+
+
+def test_un_renglon_tachado_que_no_se_leyo_bien_se_lee_otra_vez():
+    letras, raya = letras_y_raya()
+    for mala, tipo in ((None, FORMULA), ("", DIBUJO), ("x=1", FORMULA)):
+        _, guardadas = convertir([*letras, raya], lector(mala, tipo=tipo))
+        vistos = []
+        buena = r"\cancel{x=1}"
+        convertir([*letras, raya], lector(vistos=vistos), guardadas, releer=False)
+        bloques, guardadas = convertir([*letras, raya], lector(buena, vistos=vistos), guardadas)
+        assert bloques[0].renglones[0].elementos[0].texto == buena
+        convertir([*letras, raya], lector(vistos=vistos), guardadas)
+        assert vistos == [1]

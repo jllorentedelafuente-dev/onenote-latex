@@ -34,7 +34,7 @@ DURACION = 20 * 60  # pasado este tiempo no se empieza otra página
 ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
 ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
 
-REGLAS = 2  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
+REGLAS = 3  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
 
 HOJA = "hoja.pdf"  # el papel impreso de una página de GoodNotes
 

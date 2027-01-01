@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from . import correcciones, recuadros, renglones
@@ -23,7 +23,7 @@ from .lector_claude import (
 )
 from .recuadros import dentro
 from .resaltado import resaltar, sobre_imagenes
-from .tachones import limpiar
+from .tachones import limpiar, tacha_mucho
 from .tecleado import Imagen, Objeto
 from .tinta import Trazo, caja_de
 
@@ -53,6 +53,8 @@ def convertir(
     """
     conocidas, corregidas = conocidas or {}, corregidas or {}
     partes = {} if partes is None else partes
+    if releer:
+        conocidas = {h: b for h, b in conocidas.items() if not _tachado_sin_leer(b)}
     visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos, marcador)
     secciones = recuadros.separar(visibles, [o.punto for o in objetos])
     nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
@@ -100,6 +102,15 @@ def convertir(
         bloques.append(replace(bloque, nombre=nombre, renglones=_intercalar(bloque.renglones, suyos)))
     de_cada_una = [[visibles[i] for i in s.trazos] for s in secciones]
     return resaltar(bloques, marcador, de_cada_una), por_huella
+
+
+def _tachado_sin_leer(bloque: Bloque) -> bool:
+    """Si tiene tachada una parte larga y la lectura no lo refleja: hay que leerlo otra vez."""
+    return any(
+        "cancel" not in e.texto and not e.revisado and tacha_mucho([t.puntos for t in e.trazos])
+        for r in bloque.renglones
+        for e in r.elementos
+    )
 
 
 def _reevaluar(bloque: Bloque) -> Bloque:
@@ -207,7 +218,7 @@ def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
     _reubicar(trazos, [g for fila in grupos for g in fila], altura)
     filas = []
     puestas: set[int] = set()
-    for renglon in grupos:
+    for renglon in _unir_tachados(grupos, limpieza.rayas.values()):
         fila = []
         for suyos in renglon:
             rayas = {r for r, t in limpieza.rayas.items() if suyos & set(t)} - puestas
@@ -217,6 +228,21 @@ def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
             fila.append(Pieza(tuple(trazos[i] for i in orden), tachan))
         filas.append(fila)
     return filas
+
+
+def _unir_tachados(
+    filas: Sequence[list[set[int]]], tachados: Iterable[tuple[int, ...]]
+) -> list[list[set[int]]]:
+    """Lo que una misma raya tacha en un renglón va en un solo trozo, para que se vea tachado entero."""
+    salida = [list(f) for f in filas]
+    for bajo in map(set, tachados):
+        for fila in salida:
+            suyos = [g for g in fila if g & bajo]
+            if len(suyos) > 1:
+                donde = fila.index(suyos[0])
+                fila[:] = [g for g in fila if g not in suyos]
+                fila.insert(donde, set().union(*suyos))
+    return salida
 
 
 PARTE_MIN = 8  # trazos; menos es un signo o un nombre que sigue con lo que tiene al lado

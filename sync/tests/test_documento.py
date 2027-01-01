@@ -399,3 +399,11 @@ def test_un_titulo_de_otro_color_va_en_su_linea():
     ]
     juntos = [len(r.elementos) for r in documento._parrafos(renglones)]
     assert juntos == [1, 2, 2]
+
+
+def test_una_frase_tachada_se_tacha_palabra_a_palabra():
+    from onenote_latex.documento import _frase, frase_valida
+
+    compuesta = _frase(r"Hola $\cancel{\text{uno dos}}$ y $x$")
+    assert compuesta.count(r"\cancel") == 2
+    assert frase_valida(r"$\cancel{\text{uno dos}}$")
