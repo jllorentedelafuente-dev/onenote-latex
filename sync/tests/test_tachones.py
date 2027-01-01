@@ -181,3 +181,24 @@ def test_subrayar_o_rodear_no_es_tachar(trazo):
 
 def test_lo_escrito_despues_de_una_linea_larga_no_esta_tachado():
     assert not tacha_mucho([linea((-100, 150), (4700, 150)), *renglon()])
+
+
+def letras_en_fila(n, paso=300):
+    return [[(paso * k, 0), (paso * k + 150, 250), (paso * k + 20, 300)] for k in range(n)]
+
+
+def test_las_dos_rayas_de_un_aspa_tachan_aunque_una_cruce_poco():
+    letras = letras_en_fila(8)
+    baja, sube = [(-100, -500), (2500, 900)], [(-100, 400), (2500, -50)]
+    limpieza = limpiar([*letras, baja, sube])
+    assert set(limpieza.rayas) == {8, 9}
+    assert limpieza.rayas[8] == limpieza.rayas[9]
+    assert not limpiar([*letras, baja]).rayas.get(8)  # sola no basta
+    lejos = [(6000, -500), (8600, 900)]
+    assert not limpiar([*letras, lejos, [(6000, 900), (8600, -500)]]).rayas  # dos rectas de un dibujo
+
+
+def test_una_raya_de_otro_color_tacha_aunque_cruce_pocas_letras():
+    trazos = [*letras_en_fila(4), [(-100, 320), (1300, -20)]]
+    assert 4 in limpiar(trazos, ["#000000"] * 4 + ["#E71225"]).rayas
+    assert len(limpiar(trazos, ["#000000"] * 5).rayas.get(4, ())) < 5

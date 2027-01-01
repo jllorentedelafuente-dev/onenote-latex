@@ -83,3 +83,16 @@ test("en un recuadro corregido, lo tachado sigue a la lectura que sí ve el tach
     expect(ver({ ...viejo, revisado: true })).toBe(viejo.texto);
   }
 });
+
+test("lo que un tachado dejó cortado a trozos se ve entero cuando se ha leído entero", () => {
+  const [a, b, c] = [letra(0), letra(300), letra(600)];
+  const parte = (texto: string, trazos: Trazo[]): Elemento => ({ ...e, texto, trazos, confianza: 1, otra: "" });
+  const fila = (...elementos: Elemento[]) => ({ apartado: "", elementos });
+  const entero = parte("\\cancel{abc}", [a!, b!, c!]);
+  const leido: Recuadro = { nombre: "P1", renglones: [fila(entero)] };
+  const ver = (...filas: Recuadro["renglones"]) =>
+    vigente("h", leido, { formato: 1, recuadros: { h: { nombre: "P1", renglones: filas } } }).renglones.map((f) => f.elementos.map((x) => x.texto));
+  const pedido = { ...parte("", [c!]), leer: "abcdef12-0000-4000-8000-000000000000" };
+  expect(ver(fila(parte("a", [a!]), parte("\\cancel{b}", [b!])), fila(pedido))).toEqual([["\\cancel{abc}"]]);
+  expect(ver(fila({ ...parte("a", [a!]), revisado: true }, parte("b", [b!]), parte("c", [c!])))).toEqual([["a", "b", "c"]]);
+});

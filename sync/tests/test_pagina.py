@@ -194,3 +194,37 @@ def test_lo_tachado_se_vuelve_a_leer_tambien_en_un_recuadro_corregido():
         )
         assert [r.elementos[0].texto for r in bloques[0].renglones] == [r"\cancel{x=1}", "z=7"]
         convertir([*letras, raya, *otra], lector(), ahora, corregidas=corregida)  # ya no se lee más
+
+
+def test_lo_que_un_tachado_dejo_cortado_a_trozos_se_vuelve_a_leer_entero():
+    letras, raya = letras_y_raya()
+    otra = equis(0, 3000)
+    tinta = [*letras, raya, *otra]
+    _, guardadas = convertir(tinta, lector(r"\cancel{x=1}", "y"))
+    [(huella, b)] = guardadas.items()
+    entera = b.renglones[0].elementos[0]
+    partes = (entera.trazos[:8], entera.trazos[8:16], entera.trazos[16:])
+    cortes = [
+        replace(entera, texto=t, trazos=p) for t, p in zip(("a", r"\cancel{b}", "c"), partes, strict=True)
+    ]
+    pedida = replace(cortes[2], texto="", leer="abcdef12-0000-4000-8000-000000000000")
+    for trozos in (cortes, [*cortes[:2], pedida]):
+        filas = (Renglon(tuple(trozos[:2])), Renglon((trozos[2],)), b.renglones[1])
+        cortado = {huella: replace(b, renglones=filas)}
+        for corregidas in ({}, cortado):
+            vistos = []
+            # corregido, solo se lee la línea cortada; sin corregir, el recuadro entero
+            leer = lector(r"\cancel{x=1}", *([] if corregidas else ["y"]), vistos=vistos)
+            bloques, ahora = convertir(tinta, leer, cortado, corregidas=corregidas)
+            assert [[e.texto for e in r.elementos] for r in bloques[0].renglones] == [
+                [r"\cancel{x=1}"],
+                ["y"],
+            ]
+            assert len(vistos) == 1
+            convertir(tinta, lector(vistos=vistos), ahora, corregidas=corregidas)
+            assert len(vistos) == 1  # ya está entero
+    # lo que el usuario ha dado por bueno no se toca
+    suyos = tuple(replace(e, revisado=True) for e in cortes)
+    suyo = {huella: replace(b, renglones=(Renglon(suyos), b.renglones[1]))}
+    bloques, _ = convertir(tinta, lector(), suyo, corregidas=suyo)
+    assert [e.texto for e in bloques[0].renglones[0].elementos] == ["a", r"\cancel{b}", "c"]

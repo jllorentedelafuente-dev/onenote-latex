@@ -23,7 +23,7 @@ from .lector_claude import (
 )
 from .recuadros import dentro
 from .resaltado import resaltar, sobre_imagenes
-from .tachones import limpiar
+from .tachones import limpiar, tacha_mucho
 from .tecleado import Imagen, Objeto
 from .tinta import Trazo, caja_de
 
@@ -58,6 +58,18 @@ def convertir(
         conocidas = {h: b for h, b in conocidas.items() if h in corregidas or not _tachado_sin_leer(b)}
     visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos, marcador)
     secciones = recuadros.separar(visibles, [o.punto for o in objetos])
+    if releer:
+        tinta = {s.huella: [visibles[i] for i in s.trazos] for s in secciones}
+        corregidas = {h: correcciones.actualizar(b, conocidas.get(h, b)) for h, b in corregidas.items()}
+        # sin corregir, se lee otra vez el recuadro entero; corregido, solo lo que quedó cortado
+        corregidas = {
+            h: correcciones.recoser(b, _tachado_cortado(b, tinta.get(h, ()))) for h, b in corregidas.items()
+        }
+        conocidas = {
+            h: correcciones.recoser(b, cortado) if h in corregidas else b
+            for h, b in conocidas.items()
+            if not (cortado := _tachado_cortado(b, tinta.get(h, ()))) or h in corregidas
+        }
     nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
     presentes = {s.huella for s in secciones}
     sueltas = correcciones.por_leer({h: b for h, b in corregidas.items() if h in presentes})
@@ -114,6 +126,26 @@ def convertir(
 def _tachado_sin_leer(bloque: Bloque) -> bool:
     """Si tiene tachada una parte larga y la lectura no lo refleja: hay que leerlo otra vez."""
     return any(correcciones.tachado_sin_leer(e) for r in bloque.renglones for e in r.elementos)
+
+
+def _tachado_cortado(bloque: Bloque, trazos: Sequence[Trazo]) -> list[set[int]]:
+    """Lo que una raya larga tacha y se leyó a trozos: la posición de esas expresiones en el recuadro."""
+    if not tacha_mucho([t.puntos for t in trazos], [t.color for t in trazos]):
+        return []
+    en_su_sitio = _recolocar(bloque, trazos)
+    suyos = [set(map(_sitio, e.trazos)) for r in en_su_sitio.renglones for e in r.elementos]
+    cortados = []
+    for p in (p for fila in trocear(trazos) for p in fila if p.rayas):
+        if tacha_mucho([t.puntos for t in p.trazos], [t.color for t in p.trazos]):
+            sitios = set(map(_sitio, p.trazos))
+            rotos = {k for k, s in enumerate(suyos) if s & sitios}
+            if len(rotos) > 1:
+                cortados.append(rotos)
+    return cortados
+
+
+def _sitio(t: Trazo) -> tuple[int, ...]:
+    return (len(t.puntos), *(round(v) for v in t.caja))
 
 
 def _reevaluar(bloque: Bloque) -> Bloque:
@@ -209,7 +241,7 @@ def _altura(r: Renglon) -> float:
 
 def trocear(trazos: Sequence[Trazo]) -> list[list[Pieza]]:
     """Los trozos de un ejercicio, por renglones. Cada raya que tacha va con lo que tacha."""
-    limpieza = limpiar([t.puntos for t in trazos])
+    limpieza = limpiar([t.puntos for t in trazos], [t.color for t in trazos])
     quedan = [i for i in range(len(trazos)) if i not in limpieza.quitar]
     if not quedan:  # todo se ha tomado por tachado: mejor enseñarlo tal cual
         limpieza, quedan = limpiar([]), list(range(len(trazos)))

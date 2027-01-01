@@ -530,6 +530,7 @@ def _colores(bloques: Sequence[Bloque], sueltos: Sequence[Trazo] = (), marcas: S
     return definir_colores(usados, resaltado | {t.color for t in marcas})
 
 
+SEGUIDA = 2.5  # alturas de letra hasta lo que continúa una expresión
 CERCA = 3.5  # alturas de letra: más lejos, son dos expresiones
 TRAZO_LARGO = 900  # una raya que tacha o un subrayado no dicen dónde acaba lo escrito
 
@@ -564,8 +565,8 @@ def hueco_en_la_hoja(a: Elemento, b: Elemento) -> float | None:
 def _continua(a: Elemento, b: Elemento) -> bool:
     if not partida(a.texto, b.texto):
         return False
-    hueco = hueco_en_la_hoja(a, b)  # un menos puede ser el signo de otra expresión, si está lejos
-    return hueco is None or hueco < CERCA or not _sin_color(b.texto).startswith("-")
+    hueco = hueco_en_la_hoja(a, b)  # un signo lejos de lo anterior empieza otra expresión
+    return hueco is None or hueco < SEGUIDA
 
 
 def _espacio(a: Elemento, b: Elemento) -> str:

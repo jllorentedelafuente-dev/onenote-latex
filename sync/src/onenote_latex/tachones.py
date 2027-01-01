@@ -22,6 +22,7 @@ TACHA_CORTA = 150  # largo mínimo de la raya que tacha lo que se acaba de escri
 SOBRESALE = 1.5  # esa raya es así de larga respecto a lo tachado; en una `x` miden parecido
 LETRA_MAX = 900  # más largo no es una letra: al rayar un dibujo se taparían sus líneas
 CRUZADAS = 5  # letras que cruza como poco lo que tacha un renglón entero o una parte larga
+CRUZADAS_COLOR = 3  # lo mismo, si la raya es de otro color que lo que cruza
 SIGUE = 45  # distancia media a la que un trazo repasa a otro
 PEGADO = 30  # distancia a la que dos trazos seguidos se tocan sin cruzarse
 SIEMPRE_LETRA = 450  # por debajo de esto un trazo puede estar tachado aunque la raya sea corta
@@ -197,7 +198,7 @@ def _rayas(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
     return rayas
 
 
-def _largos(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
+def _largos(formas: list[_Forma], colores: Sequence[str] = ()) -> dict[int, tuple[int, ...]]:
     """Lo que tacha un renglón o una parte larga: una raya, un aspa o un garabato, en cualquier dirección.
 
     Cruza casi toda la tinta que encuentra a su paso. Un subrayado, una barra de fracción o un círculo que
@@ -213,7 +214,7 @@ def _largos(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
             if j not in salida and len(formas[j].puntos) > 1 and formas[j].lado <= LETRA_MAX
         ]
         bajo = [j for j in letras if _cruza(f, formas[j])]
-        if len(bajo) < CRUZADAS:
+        if len(bajo) < (CRUZADAS_COLOR if _otro_color(i, bajo, colores) else CRUZADAS):
             continue
         # las letras por las que pasa, se crucen o no; los signos tumbados casi nunca se cruzan
         alto = sorted(formas[j].y1 - formas[j].y0 for j in bajo)[len(bajo) // 2]
@@ -237,6 +238,32 @@ def _largos(formas: list[_Forma]) -> dict[int, tuple[int, ...]]:
             continue
         if len(set(bajo) & set(paso)) >= len(paso) * parte:
             salida[i] = tuple(bajo)
+    return salida | _aspas(formas, salida)
+
+
+def _otro_color(i: int, bajo: list[int], colores: Sequence[str]) -> bool:
+    return bool(colores) and all(colores[j] != colores[i] for j in bajo)
+
+
+def _aspas(formas: list[_Forma], largos: dict[int, tuple[int, ...]]) -> dict[int, tuple[int, ...]]:
+    """Las dos rayas de un aspa tachan lo mismo, aunque una de ellas cruce pocas letras."""
+    salida: dict[int, tuple[int, ...]] = {}
+    largas = [
+        i
+        for i, f in enumerate(formas)
+        if f.lado > LETRA_MAX and f.recta >= RECTA and (4 < f.angulo < 80 or 100 < f.angulo < 176)
+    ]
+    for i, k in zip(largas, largas[1:], strict=False):
+        f, g = formas[i], formas[k]
+        comun = min(f.x1, g.x1) - max(f.x0, g.x0)
+        if k - i > 2 or (f.angulo < 90) == (g.angulo < 90) or not _cruza(f, g):
+            continue
+        if comun < 0.6 * max(f.x1 - f.x0, g.x1 - g.x0):
+            continue
+        letras = [j for j in range(i) if len(formas[j].puntos) > 1 and formas[j].lado <= LETRA_MAX]
+        bajo = tuple(j for j in letras if _cruza(f, formas[j]) or _cruza(g, formas[j]))
+        if len(bajo) >= CRUZADAS or (bajo and (i in largos or k in largos)):
+            salida |= {i: bajo, k: bajo}
     return salida
 
 
@@ -258,9 +285,9 @@ def _por_el_medio(raya: _Forma, letras: list[_Forma]) -> bool:
     return 0.15 < alturas[len(alturas) // 2] < 0.85
 
 
-def tacha_mucho(trazos: Sequence[Trazo]) -> bool:
+def tacha_mucho(trazos: Sequence[Trazo], colores: Sequence[str] = ()) -> bool:
     """Si en esta tinta hay un renglón, o una parte larga, tachado."""
-    return bool(_largos([_forma(t) for t in trazos]))
+    return bool(_largos([_forma(t) for t in trazos], colores))
 
 
 def _alarga_cruz(nuevo: _Forma, viejos: list[_Forma]) -> bool:
@@ -317,8 +344,8 @@ def _tapados(formas: list[_Forma], rayas: dict[int, tuple[int, ...]]) -> dict[in
     return tapados
 
 
-def limpiar(trazos: Sequence[Trazo]) -> Limpieza:
-    """Analiza los trazos de una página, en el orden en que se escribieron."""
+def limpiar(trazos: Sequence[Trazo], colores: Sequence[str] = ()) -> Limpieza:
+    """Analiza los trazos de una página, en el orden en que se escribieron. `colores`, el de cada uno."""
     formas = [_forma(t) for t in trazos]
-    rayas = _rayas(formas) | _largos(formas)
+    rayas = _rayas(formas) | _largos(formas, colores)
     return Limpieza(rayas, _tapados(formas, rayas))

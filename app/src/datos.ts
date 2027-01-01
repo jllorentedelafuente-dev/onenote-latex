@@ -194,6 +194,16 @@ const claro = (e: Elemento) => e.confianza >= 0.9;
 function alDia(corregido: Recuadro, leido: Recuadro): Recuadro {
   const clave = (t: Trazo) => JSON.stringify([t.color, t.puntos]);
   const leidos = leido.renglones.flatMap((f) => f.elementos).filter((e) => e.trazos.length).map((e) => ({ e, suyos: e.trazos.map(clave) }));
+  const juntar = (r: Recuadro, { e: nuevo, suyos }: (typeof leidos)[number]): Recuadro => {
+    const tinta = new Set(suyos);
+    const rotos = r.renglones.flatMap((f) => f.elementos).filter((e) => e.trazos.some((t) => tinta.has(clave(t))));
+    const misma = new Set(rotos.flatMap((e) => e.trazos.map(clave)));
+    if (rotos.length < 2 || rotos.some((e) => e.revisado) || misma.size !== tinta.size) return r;
+    const filas = r.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap((e) => (e === rotos[0] ? [nuevo] : rotos.includes(e) ? [] : [e])) }));
+    return { ...r, renglones: filas.filter((f) => f.elementos.length || f.apartado) };
+  };
+  // lo que una raya que tacha dejó cortado a trozos, ya leído entero
+  const entero = leidos.filter((x) => x.e.texto.includes("cancel")).reduce(juntar, corregido);
   const poner = (e: Elemento): Elemento[] => {
     if (e.revisado || e.leer || !e.trazos.length) return [e];
     const suyos = new Set(e.trazos.map(clave));
@@ -204,8 +214,8 @@ function alDia(corregido: Recuadro, leido: Recuadro): Recuadro {
     const clara = nuevos.every(({ e: x }) => claro(x) && (x.texto || x.tipo === "dibujo"));
     return clara || (!e.texto && nuevos.some(({ e: x }) => x.texto)) ? nuevos.map((x) => x.e) : [e];
   };
-  const renglones = corregido.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap(poner) }));
-  const igual = renglones.every((f, i) => f.elementos.length === corregido.renglones[i]!.elementos.length && f.elementos.every((e, k) => e === corregido.renglones[i]!.elementos[k]));
+  const renglones = entero.renglones.map((f) => ({ ...f, elementos: f.elementos.flatMap(poner) }));
+  const igual = entero === corregido && renglones.every((f, i) => f.elementos.length === corregido.renglones[i]!.elementos.length && f.elementos.every((e, k) => e === corregido.renglones[i]!.elementos[k]));
   return igual ? corregido : { ...corregido, renglones };
 }
 

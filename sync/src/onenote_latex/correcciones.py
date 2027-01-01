@@ -92,7 +92,11 @@ def _pendiente(e: Elemento) -> bool:
 
 def tachado_sin_leer(e: Elemento) -> bool:
     """Si tiene tachada una parte larga y la lectura no lo refleja."""
-    return not e.revisado and "cancel" not in e.texto and tacha_mucho([t.puntos for t in e.trazos])
+    return (
+        not e.revisado
+        and "cancel" not in e.texto
+        and tacha_mucho([t.puntos for t in e.trazos], [t.color for t in e.trazos])
+    )
 
 
 def rellenar(b: Bloque, leidas: Mapping[str, Bloque]) -> Bloque:
@@ -112,12 +116,37 @@ def _tachados(leidos: Iterable[Elemento]) -> bool:
     return any("cancel" in x.texto for x in leidos)
 
 
+def recoser(b: Bloque, cortados: Iterable[set[int]]) -> Bloque:
+    """Junta, para volver a leerlo entero, lo que una raya que tacha dejó cortado a trozos."""
+    elementos = [e for r in b.renglones for e in r.elementos]
+    for rotos in cortados:
+        trazos = tuple(t for k in sorted(rotos) for t in elementos[k].trazos)
+        b = _juntar(b, set(trazos), Elemento("formula", confianza=0.0, trazos=trazos))
+    return b
+
+
+def _juntar(b: Bloque, trazos: set[Trazo], entero: Elemento) -> Bloque:
+    """Cambia por `entero` las expresiones que forman justo esa tinta. Lo revisado no se toca."""
+    rotos = [e for r in b.renglones for e in r.elementos if trazos & set(e.trazos)]
+    if len(rotos) < 2 or any(e.revisado for e in rotos) or {t for e in rotos for t in e.trazos} != trazos:
+        return b
+    filas = []
+    for r in b.renglones:
+        suyos = [entero if e is rotos[0] else e for e in r.elementos if e is rotos[0] or e not in rotos]
+        if suyos or r.apartado or r.tecleado:
+            filas.append(replace(r, elementos=tuple(suyos)))
+    return replace(b, renglones=tuple(filas))
+
+
 def actualizar(corregida: Bloque, leida: Bloque) -> Bloque:
     """En un recuadro corregido, lo que el usuario no ha tocado sigue a la lectura si esta ya es clara.
 
     La app hace lo mismo (`vigente` en datos.ts).
     """
     leidos = [e for r in leida.renglones for e in r.elementos if e.trazos]
+    for nuevo in leidos:
+        if "cancel" in nuevo.texto:
+            corregida = _juntar(corregida, set(nuevo.trazos), nuevo)
 
     def al_dia(e: Elemento) -> tuple[Elemento, ...]:
         if e.revisado or e.leer or not e.trazos:
