@@ -16,7 +16,9 @@ from . import correcciones, documento, tecleado, tinta
 from .almacen import Almacen
 from .claude import ErrorClaude, LimiteAlcanzado, UsoExtraActivo
 from .cuadernos import Cuadernos
+from .ejemplos import Ejemplo
 from .graph import ContenidoPagina, ErrorGraph, Respuesta
+from .hoja import aprender, es_hoja
 from .mejora import Mejora
 from .pagina import Lector, convertir
 from .registro import Mensaje, anotar, codigo
@@ -201,6 +203,9 @@ class Sincronizacion:
                 contenido = self._revisar(i)
                 if contenido and self._toca_leer(e.paginas[i]):
                     self._convertir(i, contenido)
+                    if self._mejora and self._ha_leido and es_hoja(e.paginas[i].titulo):
+                        # lo que queda de esta comprobación ya se lee conociendo la letra
+                        fallo |= self._aprender(self._mejora, inicio, fallo, esperar=False)
                 fallos_seguidos = 0
             except _SinTurno:
                 e.paginas[i].estado = ESPERANDO
@@ -246,14 +251,14 @@ class Sincronizacion:
         self.estado.limite = limite.limite
         anotar(Mensaje.ESPERA)
 
-    def _aprender(self, mejora: Mejora, inicio: float, fallo: bool) -> bool:
+    def _aprender(self, mejora: Mejora, inicio: float, fallo: bool, esperar: bool = True) -> bool:
         """Con las páginas al día, prueba lo aprendido de las correcciones. Devuelve si ha fallado."""
         e, ahora = self.estado, self._reloj()
-        pendientes = any(f.estado == ESPERANDO and not f.eliminada for f in e.paginas.values())
+        pendientes = esperar and any(f.estado == ESPERANDO and not f.eliminada for f in e.paginas.values())
         try:
             hay_tiempo = ahora - inicio < DURACION / 2 and ahora >= e.espera_hasta
             if not (fallo or e.aviso or pendientes) and hay_tiempo:
-                mejora.comparar(self._corregidas, ahora)
+                mejora.comparar(self._corregidas, ahora, self._hoja())
         except LimiteAlcanzado as limite:
             self._esperar(limite)
         except UsoExtraActivo:
@@ -266,6 +271,14 @@ class Sincronizacion:
         finally:
             e.lector = mejora.resumen()
         return False
+
+    def _hoja(self) -> list[Ejemplo]:
+        salida = []
+        for i, f in self.estado.paginas.items():
+            if es_hoja(f.titulo) and f.hecha and not f.eliminada:
+                leida = recuperar(self._almacen.leer(f"paginas/{i}/{f.hecha}/transcripcion.json"))
+                salida += aprender(list(leida.values()))
+        return salida
 
     def _listar(self) -> None:
         """Pone al día qué páginas existen. Lo que no se ha podido listar no se da por eliminado."""
@@ -313,7 +326,7 @@ class Sincronizacion:
     def _turno(self) -> list[str]:
         """Las pendientes, corregidas y recientes siempre; del resto, las que llevan más sin revisar.
 
-        Delante van las corregidas: el usuario las está esperando.
+        Delante van «Mi letra», que sirve para leer las demás, y las corregidas, que el usuario espera.
         """
         fichas = self.estado.paginas
         orden = sorted(
@@ -329,7 +342,8 @@ class Sincronizacion:
         ]
         resto = sorted(set(orden) - set(siempre), key=lambda i: fichas[i].revisada)[:POR_TURNO]
         al_dia = {i: fichas[i].correcciones == self._corregidas.get(i, "") for i in orden}
-        return sorted([*siempre, *resto], key=lambda i: (al_dia[i], -fichas[i].reciente))
+        primero = {i: es_hoja(fichas[i].titulo) and fichas[i].estado == ESPERANDO for i in orden}
+        return sorted([*siempre, *resto], key=lambda i: (not primero[i], al_dia[i], -fichas[i].reciente))
 
     def _ha_cambiado(self, i: str) -> bool:
         """Una página de GoodNotes solo se revisa si su cuaderno se ha vuelto a copiar o le falta algo."""

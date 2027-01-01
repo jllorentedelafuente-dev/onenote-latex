@@ -46,6 +46,26 @@ jobs:
         run: npm test && npm run build
         env:
           VITE_APLICACION: ${{ vars.MICROSOFT_APLICACION }}
+      - name: Ver si hay versión estable para los alumnos
+        id: estable
+        run: echo "hay=$(git ls-remote --heads "$ORIGEN" estable | wc -l)" >> "$GITHUB_OUTPUT"
+        env:
+          ORIGEN: ${{ github.server_url }}/${{ github.repository }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.estable.outputs.hay == '1'
+        with:
+          ref: estable
+          path: estable
+          persist-credentials: false
+      - name: Construir la de los alumnos, en su propia dirección
+        if: steps.estable.outputs.hay == '1'
+        run: |
+          npm ci --prefix estable/app
+          PYTHONPATH=estable/sync/src python estable/sync/tests/ensayo.py ejemplo estable/app/public/ejemplo
+          npm run build --prefix estable/app
+          cp -r estable/app/dist app/dist/alumnos
+        env:
+          VITE_APLICACION: ${{ vars.MICROSOFT_APLICACION }}
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: app/dist

@@ -160,15 +160,20 @@ class Mejora:
             self._cambiar(self._anterior, ahora)
         self._guardar()
 
-    def comparar(self, versiones: Mapping[str, str], ahora: float) -> None:
-        """Si hay correcciones nuevas, o ha cambiado el programa, examina otra manera de leer."""
-        vistas = _resumen([f"{k}{v}" for k, v in sorted(versiones.items())])
+    def comparar(self, versiones: Mapping[str, str], ahora: float, hoja: Sequence[Ejemplo] = ()) -> None:
+        """Si hay correcciones nuevas, o ha cambiado el programa, examina otra manera de leer.
+
+        `hoja` es lo copiado en «Mi letra». Si además se ha corregido a mano, vale la corrección.
+        """
+        vistas = _resumen([*(f"{k}{v}" for k, v in sorted(versiones.items())), *(e.huella for e in hoja)])
         base = Manera()
         mismo_programa = (self.actual.modelo, self.actual.instrucciones) == (base.modelo, base.instrucciones)
         if vistas == self._h.correcciones and mismo_programa:
             return
         archivos = (self._almacen.leer(f"correcciones/{i}.json") for i in sorted(versiones))
-        todos = ejemplos.recoger(a for a in archivos if a)
+        corregidos = ejemplos.recoger(a for a in archivos if a)
+        suyas = {e.huella for e in corregidos}
+        todos = [*(e for e in hoja if e.huella not in suyas), *corregidos]
         examen = sorted((e for e in todos if e.de_examen), key=lambda e: e.huella)[:EXAMEN_MAXIMO]
         aprende = [e for e in todos if not e.de_examen]
         self._h.correcciones = vistas

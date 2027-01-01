@@ -18,6 +18,8 @@ import {
 } from "./datos";
 import { crearConjunto, nombreDeArchivo } from "./conjunto";
 import { boton, botonIcono, h, icono } from "./dom";
+import { dibujar } from "./formula";
+import { FORMULAS, FRASES } from "./hoja";
 import { revision } from "./revision";
 import { Sesion } from "./sesion";
 import { Visor } from "./visor";
@@ -635,6 +637,31 @@ class Biblioteca {
     return plegado;
   }
 
+  /** Lo que hay que copiar a mano para que el lector conozca la letra antes de empezar. */
+  private miLetra(): HTMLElement {
+    const lineas = h("ol", {});
+    const plegado = h(
+      "details",
+      { class: "goodnotes mi-letra" },
+      h("summary", {}, "Enseñar mi letra"),
+      h("p", {}, "Crea en tu cuaderno una página con el título «Mi letra» y copia a mano estas líneas, como escribes siempre:"),
+      h("ul", {}, h("li", {}, "Una debajo de otra, en el mismo orden y dejando espacio."), h("li", {}, "Sin los números y sin recuadros."), h("li", {}, "Si te equivocas, borra y repite la línea.")),
+      lineas,
+      h("p", {}, "No tienes que corregirla: en la próxima sincronización se lee la primera y se aprende de ella."),
+    );
+    plegado.addEventListener("toggle", () => {
+      if (!plegado.open || lineas.children.length) return;
+      const poner = (tipo: "formula" | "frase") => (texto: string) => {
+        const fila = h("li", {}, texto);
+        lineas.append(fila);
+        void dibujar(fila, tipo, texto);
+      };
+      FORMULAS.forEach(poner("formula"));
+      FRASES.forEach(poner("frase"));
+    });
+    return plegado;
+  }
+
   /** Qué páginas se han hecho en las últimas sincronizaciones y cuáles van después. */
   private verActividad(ahora: number): HTMLElement {
     const { pasadas, espera } = actividad(this.paginas, this.estado, this.versiones);
@@ -678,7 +705,7 @@ class Biblioteca {
       ["Con error", cuantas("error")],
       ["Límite de 5 horas de Claude", uso("five_hour")],
       ["Límite semanal de Claude", uso("seven_day")],
-      ["Ejemplos de tu letra", ejemplos ? `${ejemplos}, elegidos entre tus correcciones` : "Ninguno todavía"],
+      ["Ejemplos de tu letra", ejemplos ? `${ejemplos}, de tu hoja y tus correcciones` : "Ninguno todavía"],
     ];
     const mensaje = h("p", { role: "status" });
     const volver = boton(
@@ -704,6 +731,7 @@ class Biblioteca {
       this.verActividad(ahora),
       e?.lector?.anterior && volver,
       mensaje,
+      this.miLetra(),
       this.goodnotes(),
       this.sesion &&
         h(

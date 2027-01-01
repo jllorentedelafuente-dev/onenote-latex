@@ -29,12 +29,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Instalar dependencias, comprobando sus huellas
-        run: |
-          python -m pip install --quiet --require-hashes -r sync/requirements.lock
-          python -m pip install --quiet --no-deps --no-build-isolation -e sync
-      - name: Descargar LaTeX, fijado por su huella
-        run: docker pull --quiet "$(python -c 'from onenote_latex.documento import IMAGEN; print(IMAGEN)')"
+      - name: Preparar Python y LaTeX, comprobando sus huellas
+        run: python scripts/preparar.py
       - name: Recuperar Claude Code
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -43,7 +39,7 @@ jobs:
       - name: Instalar Claude Code, comprobando su huella
         run: python scripts/instalar_claude.py "$HOME/programas" > "$RUNNER_TEMP/claude"
       - name: Convertir las páginas nuevas
-        run: CLAUDE_PROGRAMA="$(cat "$RUNNER_TEMP/claude")" python -m onenote_latex
+        run: python scripts/convertir.py
         env:
           MICROSOFT_CREDENCIAL: ${{ secrets.MICROSOFT_CREDENCIAL }}
           CLAUDE_CREDENCIAL: ${{ secrets.CLAUDE_CREDENCIAL }}

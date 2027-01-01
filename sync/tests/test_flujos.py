@@ -1,20 +1,21 @@
 """Lo que un flujo de GitHub no puede hacer, porque lo que deja a la vista es público."""
 
+import importlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-FLUJOS = {
-    f.name: f.read_text(encoding="utf-8")
-    for f in (Path(__file__).resolve().parents[2] / ".github/workflows").iterdir()
-}
+RAIZ = Path(__file__).resolve().parents[2]
+ALUMNO = (RAIZ / "alumno/.github/workflows/sincronizar.yml").read_text(encoding="utf-8")
+FLUJOS = {f.name: f.read_text(encoding="utf-8") for f in (RAIZ / ".github/workflows").iterdir()}
 
 
 def test_ninguno_publica_archivos_ni_resumenes():
@@ -32,7 +33,7 @@ def test_solo_la_sincronizacion_ve_secretos_y_nunca_con_cambios_ajenos():
 def test_la_cache_solo_guarda_programas():
     rutas = [r for t in FLUJOS.values() for r in re.findall(r"^\s+path: (.*)$", t, re.M)]
     # la app publicada es la otra: solo código y la muestra inventada
-    assert set(rutas) == {"~/programas", "app/dist"}
+    assert set(rutas) == {"~/programas", "app/dist", "estable"}
 
 
 def test_acciones_fijadas_por_su_huella():
@@ -45,6 +46,49 @@ def test_el_ensayo_repite_los_pasos_de_la_sincronizacion():
     """Si no, la auditoría comprobaría otra cosa."""
     pasos = FLUJOS["sincronizar.yml"].split("    steps:\n")[1].split("      - name: Convertir")[0]
     assert pasos in FLUJOS["ensayo.yml"]
+
+
+def test_el_flujo_del_alumno_es_el_mismo_con_el_programa_estable():
+    """Solo cambia de dónde sale el programa; sus credenciales no salen de su repositorio."""
+    de_otro = "          repository: ${{ vars.PROGRAMA }}\n          ref: estable\n"
+    assert ALUMNO.count(de_otro) == 1
+
+    def sin_cabecera(texto):
+        return texto[texto.index("name: Sincronizar") :]
+
+    assert sin_cabecera(ALUMNO.replace(de_otro, "")) == sin_cabecera(FLUJOS["sincronizar.yml"])
+
+
+def _estable(monkeypatch, *, pruebas="success", sincronizada="success", en_main=True):
+    """Ejecuta scripts/estable.py con un git y un gh falsos. Devuelve la salida y lo que ha cambiado."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    estable = importlib.import_module("estable")
+    hechas = []
+
+    def orden(*p):
+        if p[:2] == ("git", "rev-parse"):
+            return "a" * 40
+        if p[:2] == ("git", "merge-base"):
+            return "a" * 40 if en_main else "b" * 40
+        if p[:3] == ("gh", "run", "list"):
+            return json.dumps([{"databaseId": 1, "status": "waiting", "conclusion": pruebas}])
+        if p[:3] == ("gh", "run", "view"):
+            otro = {"name": "Pedir la siguiente", "conclusion": ""}
+            return json.dumps({"jobs": [{"name": "Sincronizar", "conclusion": sincronizada}, otro]})
+        if p[:2] in (("git", "push"), ("gh", "workflow")):
+            hechas.append(p)
+        return ""
+
+    monkeypatch.setattr(estable, "orden", orden)
+    return estable.main([]), hechas
+
+
+def test_solo_pasa_a_los_alumnos_lo_que_ya_ha_funcionado(monkeypatch):
+    salida, hechas = _estable(monkeypatch)
+    assert salida == 0
+    assert hechas[0][-1] == f"{'a' * 40}:refs/heads/estable" and "app.yml" in hechas[1]
+    for falla in ({"pruebas": "failure"}, {"sincronizada": "failure"}, {"en_main": False}):
+        assert _estable(monkeypatch, **falla) == (1, [])
 
 
 def test_nombres_que_github_admite():

@@ -50,3 +50,14 @@ corriges una página, créalo otra vez.
 
 **Actualizar la app.** Cuando hay una versión nueva sale un aviso abajo: pulsa **Actualizar**. Si no sale, cierra la app del todo
 deslizándola hacia arriba en el selector de apps y ábrela dos veces.
+
+## Enseñar tu letra
+
+Sirve para que lea mejor tu letra desde el principio. Solo se hace una vez.
+
+1. En la app, abajo a la izquierda, pulsa **Sincronizado hace…** y abre **Enseñar mi letra**.
+2. Crea en OneNote una página con el título **Mi letra** y copia a mano las líneas que salen, como escribes siempre.
+3. Espera a la siguiente sincronización. Esa página se lee la primera y no hace falta que la corrijas.
+
+Después, cada vez que corriges una expresión también se aprende de ella. Lo que aprende se guarda en tu OneDrive y se
+enseña a Claude con cada lectura; no se mezcla con la letra de nadie más. Si cambias la hoja, se vuelve a aprender.
