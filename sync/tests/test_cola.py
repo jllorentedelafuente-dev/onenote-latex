@@ -131,6 +131,34 @@ def test_si_cambian_las_reglas_se_rehace_sin_volver_a_leer(tmp_path, monkeypatch
     assert m.leidos == [1] and m.archivo("p1")
 
 
+def test_rehacer_sin_leer_no_gasta_turno_y_todas_salen_a_la_primera(tmp_path, monkeypatch):
+    m = Mundo(tmp_path)
+    for k in range(6):
+        m.onenote.poner(f"p{k}", caja(0, 10 * k), hace=(20 - k) * DIA)
+    m.pasar()
+    antes = {k: p["version"] for k, p in m.indice().items()}
+    monkeypatch.setattr(cola, "REGLAS", cola.REGLAS + 1)
+    for k in range(6, 9):  # y además hay tres nuevas
+        m.onenote.poner(f"p{k}", caja(0, 10 * k), hace=(20 - k) * DIA)
+    estado = m.pasar(limite=2)
+    ahora = m.indice()
+    assert all(ahora[k]["version"] not in ("", v) for k, v in antes.items())
+    assert [k for k in ("p6", "p7", "p8") if ahora[k]["version"]] == ["p7", "p8"]
+    assert ahora["p6"]["estado"] == "pendiente"
+    hora = estado.actividad[-1]["hora"]
+    ultimas = [a for a in estado.actividad if a["hora"] == hora]
+    assert (len(ultimas), sum(a["leida"] for a in ultimas), estado.lote) == (8, 2, 2)
+
+
+def test_lo_que_ha_corregido_el_usuario_va_delante(tmp_path):
+    m = Mundo(tmp_path, vieja=caja(0))
+    m.pasar()
+    for k in range(3):
+        m.onenote.poner(f"p{k}", caja(0, 10 * k + 10), hace=(5 - k) * DIA)
+    m.disco.escribir(f"correcciones/{identificador('vieja')}.json", b'{"formato":1,"recuadros":{}}')
+    assert m.pasar(limite=1).actividad[1]["id"] == identificador("vieja")
+
+
 def test_ruta_de_una_seccion_anidada(tmp_path):
     m = Mundo(tmp_path)
     m.onenote.poner("p", caja(0), seccion="s2")

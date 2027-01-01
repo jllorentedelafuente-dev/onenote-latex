@@ -26,6 +26,9 @@ export interface Estado {
   lector?: { ejemplos?: number; cambio?: number; anterior?: boolean; orden?: string };
   secciones_omitidas: number;
   cuadernos_ilegibles?: number;
+  /** Lo último publicado: `hora` es la misma para todas las de una sincronización. */
+  actividad?: { id: string; hora: number; leida: boolean }[];
+  lote?: number;
   caducan: Record<string, number>;
 }
 
@@ -131,6 +134,24 @@ export function correccionPendiente(p: Pagina, versiones: Record<string, string>
   return guardada !== undefined && guardada !== p.correcciones && !p.eliminada;
 }
 
+/** Lo que ha hecho cada sincronización, la última primero, y lo que espera turno en el orden en que se hará. */
+export function actividad(paginas: Pagina[], estado: Estado | null, versiones: Record<string, string> = {}) {
+  const de = new Map(paginas.map((p) => [p.id, p]));
+  const pasadas = new Map<number, { pagina: Pagina; leida: boolean }[]>();
+  for (const { id, hora, leida } of [...(estado?.actividad ?? [])].reverse()) {
+    const pagina = de.get(id);
+    if (!pagina) continue;
+    if (!pasadas.has(hora)) pasadas.set(hora, []);
+    pasadas.get(hora)!.unshift({ pagina, leida });
+  }
+  const corregida = (p: Pagina) => correccionPendiente(p, versiones);
+  const reciente = (p: Pagina) => Math.max(p.cambio, p.creada);
+  const espera = paginas
+    .filter((p) => !p.eliminada && (p.estado === "pendiente" || corregida(p)))
+    .sort((a, b) => Number(corregida(b)) - Number(corregida(a)) || reciente(b) - reciente(a));
+  return { pasadas: [...pasadas].map(([hora, hechas]) => ({ hora, hechas })).sort((a, b) => b.hora - a.hora), espera };
+}
+
 const MOTIVOS: Record<number, string> = {
   12: "Claude no ha respondido",
   20: "la tinta no se puede leer",
@@ -174,10 +195,12 @@ function alDia(corregido: Recuadro, leido: Recuadro): Recuadro {
   const clave = (t: Trazo) => JSON.stringify([t.color, t.puntos]);
   const leidos = leido.renglones.flatMap((f) => f.elementos).filter((e) => e.trazos.length).map((e) => ({ e, suyos: e.trazos.map(clave) }));
   const poner = (e: Elemento): Elemento[] => {
-    if (e.revisado || e.leer || !e.trazos.length || (e.texto && claro(e)) || e.tipo === "dibujo") return [e];
+    if (e.revisado || e.leer || !e.trazos.length) return [e];
     const suyos = new Set(e.trazos.map(clave));
     const nuevos = leidos.filter((x) => x.suyos.every((t) => suyos.has(t)));
     if (new Set(nuevos.flatMap((x) => x.suyos)).size !== suyos.size) return [e];
+    if (!e.texto.includes("cancel") && nuevos.some(({ e: x }) => x.texto.includes("cancel"))) return nuevos.map((x) => x.e);
+    if ((e.texto && claro(e)) || e.tipo === "dibujo") return [e];
     const clara = nuevos.every(({ e: x }) => claro(x) && (x.texto || x.tipo === "dibujo"));
     return clara || (!e.texto && nuevos.some(({ e: x }) => x.texto)) ? nuevos.map((x) => x.e) : [e];
   };

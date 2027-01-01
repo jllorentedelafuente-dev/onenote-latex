@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { avisos, DIA, guias, hace } from "../src/avisos";
-import { arbol, buscar, correccionPendiente, corregir, enOrden, situacion, vigente, type Elemento, type Estado, type Pagina } from "../src/datos";
+import { actividad, arbol, buscar, correccionPendiente, corregir, enOrden, situacion, vigente, type Elemento, type Estado, type Pagina } from "../src/datos";
 
 const pagina = (cambios: Partial<Pagina>): Pagina => ({
   id: "a", titulo: "Práctica de óptica", ruta: ["Física", "Óptica"], creada: 1, cambio: 0, version: "v1",
@@ -111,4 +111,18 @@ describe("correcciones", () => {
     expect(vigente("h1", leido, c)).toBe(bueno);
     expect(vigente("h2", leido, c)).toBe(leido);
   });
+});
+
+test("la actividad agrupa por sincronización y ordena lo que espera como lo hará ella", () => {
+  const paginas = [
+    pagina({ id: "a" }), pagina({ id: "b" }), pagina({ id: "vieja", estado: "pendiente", creada: 2 }),
+    pagina({ id: "nueva", estado: "pendiente", creada: 9 }), pagina({ id: "fuera", estado: "pendiente", eliminada: true }),
+  ];
+  const e = estado({ actividad: [
+    { id: "a", hora: 100, leida: true }, { id: "b", hora: 200, leida: false }, { id: "a", hora: 200, leida: true }, { id: "borrada", hora: 200, leida: true },
+  ] });
+  const { pasadas, espera } = actividad(paginas, e, { a: "c1" });
+  expect(pasadas.map((p) => [p.hora, p.hechas.map((x) => [x.pagina.id, x.leida])])).toEqual([[200, [["b", false], ["a", true]]], [100, [["a", true]]]]);
+  expect(espera.map((p) => p.id)).toEqual(["a", "nueva", "vieja"]);
+  expect(actividad(paginas, null).pasadas).toEqual([]);
 });

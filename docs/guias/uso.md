@@ -28,6 +28,12 @@ juntar** lo deshace.
 **Revisar**. Elige el símbolo correcto y se cambia en todas a la vez; con **Otro…** puedes escribir uno distinto. Si te
 equivocas, **Deshacer**.
 
+**Volver a leer.** Si una expresión ha salido mal o se ha quedado a mano, tócala en **Revisar** y pulsa **Volver a leer**:
+se lee otra vez en la próxima sincronización, antes que las demás páginas.
+
+**Qué se ha sincronizado.** Pulsa **Sincronizado hace…**, abajo a la izquierda, para ver las páginas de las últimas
+sincronizaciones y las que van en la próxima.
+
 **Compartir.** El PDF y el LaTeX salen limpios, sin las interrogaciones de las dudas: esas solo se ven dentro de la app.
 
 **Juntar varias páginas en un PDF.** En la lista, pulsa **Seleccionar** y marca las páginas; puedes cambiar de sección sin perder

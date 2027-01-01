@@ -13,7 +13,7 @@ import {
 import { dibujar, dudoso, LatexNoValido, problema } from "./formula";
 import { recortar } from "./recortar";
 import { repetidas, resolver, type Duda } from "./repetidas";
-import { juntar, marcoInicial, repartir, separar } from "./separar";
+import { juntar, marcoInicial, releer, repartir, separar } from "./separar";
 
 /** Guarda los recuadros corregidos, por su huella. Lanza un error si no se ha podido. */
 export type Guardar = (cambios: Record<string, Recuadro>) => Promise<void>;
@@ -439,6 +439,15 @@ export function editar(
       h(
         "footer",
         {},
+        !e.leer &&
+          boton("Volver a leer", async () => {
+            try {
+              await guardar([releer(e)]);
+              ventana.close();
+            } catch (fallo) {
+              error.textContent = motivo(fallo);
+            }
+          }, "enlace"),
         rehacer &&
           boton("Volver a juntar", async () => {
             try {

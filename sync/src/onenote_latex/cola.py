@@ -32,11 +32,16 @@ INTENTOS = 3  # después, un intento al día para no gastar la suscripción en l
 DURACION = 20 * 60  # pasado este tiempo no se empieza otra página
 
 ESPERANDO, HECHA, OMITIDA, ERROR = "pendiente", "hecha", "omitida", "error"
+ACTIVIDAD = 60  # páginas que recuerda la lista de lo último sincronizado
 ELIMINADOS = "Eliminados"  # la carpeta de la app con los PDF de lo que ya no está en OneNote
 
-REGLAS = 3  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
+REGLAS = 4  # al cambiarlo se rehacen todas las páginas, casi sin volver a leer
 
 HOJA = "hoja.pdf"  # el papel impreso de una página de GoodNotes
+
+
+class _SinTurno(Exception):
+    """Hay que leer, pero ya se han leído las de esta comprobación: espera a la siguiente."""
 
 
 class OneNote(Protocol):
@@ -85,6 +90,9 @@ class Estado:
     secciones_omitidas: int = 0
     cuadernos: dict[str, dict] = field(default_factory=dict)  # lo que se sabe de cada copia de GoodNotes
     cuadernos_ilegibles: int = 0
+    # lo último publicado, lo más reciente al final: página, comprobación en la que se hizo y si se leyó algo
+    actividad: list[dict] = field(default_factory=list)
+    lote: int = 0  # páginas que se leen como mucho en cada comprobación; 0, sin tope
     caducan: dict[str, float] = field(default_factory=dict)  # cuándo caduca cada autorización
 
     @classmethod
@@ -160,7 +168,8 @@ class Sincronizacion:
     ):
         self._onenote = onenote
         self._almacen = almacen
-        self._lector = lector
+        self._leer = lector
+        self._leidas, self._ha_leido, self._inicio = 0, False, 0.0
         self._reloj = reloj
         self._limite = limite  # páginas por comprobación, para las primeras pruebas con la cuenta real
         self._mejora, self._uso = mejora, uso
@@ -171,9 +180,9 @@ class Sincronizacion:
 
     def ejecutar(self) -> None:
         anotar(Mensaje.INICIO)
-        inicio = self._reloj()
+        inicio = self._inicio = self._reloj()
         e = self.estado
-        e.aviso = ""
+        e.aviso, e.lote = "", self._limite or 0
         self._listar()
         versiones = self._almacen.versiones("correcciones")
         self._corregidas = {nombre.removesuffix(".json"): v for nombre, v in versiones.items()}
@@ -182,16 +191,19 @@ class Sincronizacion:
         if e.secciones_omitidas:
             anotar(Mensaje.SECCIONES_OMITIDAS)
         fallo = False
-        convertidas = fallos_seguidos = 0
+        fallos_seguidos = 0
         for i in self._turno():
-            if self._reloj() - inicio >= DURACION or convertidas == self._limite or fallos_seguidos == 2:
+            if self._reloj() - inicio >= DURACION or fallos_seguidos == 2:
                 break
+            if self._completo() and self._hay_que_leer(e.paginas[i]):
+                continue
             try:
                 contenido = self._revisar(i)
                 if contenido and self._toca_leer(e.paginas[i]):
                     self._convertir(i, contenido)
-                    convertidas += 1
                 fallos_seguidos = 0
+            except _SinTurno:
+                e.paginas[i].estado = ESPERANDO
             except LimiteAlcanzado as limite:
                 self._esperar(limite)
             except UsoExtraActivo:
@@ -214,6 +226,20 @@ class Sincronizacion:
         if fallo:
             anotar(Mensaje.FALLIDAS)
         anotar(Mensaje.FIN)
+
+    def _completo(self) -> bool:
+        return self._limite is not None and self._leidas >= self._limite
+
+    @staticmethod
+    def _hay_que_leer(f: Ficha) -> bool:
+        """Por lo que se sabe sin descargarla. Rehacerla con lo ya leído no gasta turno."""
+        return not f.hecha or _tinta(f.hecha) != _tinta(f.vista)
+
+    def _lector(self, ejercicios):
+        if self._completo():
+            raise _SinTurno
+        self._ha_leido = True
+        return self._leer(ejercicios)
 
     def _esperar(self, limite: LimiteAlcanzado) -> None:
         self.estado.espera_hasta, self.estado.aviso = limite.renueva, "limite"
@@ -285,7 +311,10 @@ class Sincronizacion:
             f.eliminada = f.eliminada or (i not in vistas and (not f.seccion or f.seccion not in sin_abrir))
 
     def _turno(self) -> list[str]:
-        """Las pendientes, corregidas y recientes siempre; del resto, las que llevan más sin revisar."""
+        """Las pendientes, corregidas y recientes siempre; del resto, las que llevan más sin revisar.
+
+        Delante van las corregidas: el usuario las está esperando.
+        """
         fichas = self.estado.paginas
         orden = sorted(
             [*self._ids, *filter(self._ha_cambiado, self._goodnotes.paginas)],
@@ -299,7 +328,8 @@ class Sincronizacion:
             or fichas[i].correcciones != self._corregidas.get(i, "")
         ]
         resto = sorted(set(orden) - set(siempre), key=lambda i: fichas[i].revisada)[:POR_TURNO]
-        return sorted([*siempre, *resto], key=lambda i: -fichas[i].reciente)
+        al_dia = {i: fichas[i].correcciones == self._corregidas.get(i, "") for i in orden}
+        return sorted([*siempre, *resto], key=lambda i: (al_dia[i], -fichas[i].reciente))
 
     def _ha_cambiado(self, i: str) -> bool:
         """Una página de GoodNotes solo se revisa si su cuaderno se ha vuelto a copiar o le falta algo."""
@@ -352,6 +382,7 @@ class Sincronizacion:
 
     def _convertir(self, i: str, contenido: Contenido) -> None:
         f = self.estado.paginas[i]
+        self._ha_leido = False
         anterior, carpeta = f.hecha, f"paginas/{i}/{f.vista}"
         conocidas, partes = {}, {}
         esperando = self._reloj() < self.estado.espera_hasta
@@ -396,6 +427,9 @@ class Sincronizacion:
         f.hecha, f.estado, f.error, f.intentos = f.vista, HECHA, 0, 0
         f.dudas = sum(documento.dudoso(e) for b in bloques for r in b.renglones for e in r.elementos)
         f.dudas += sum(bool(b.anterior) for b in bloques)  # corregidos que han cambiado: hay que revisarlos
+        self._leidas += self._ha_leido
+        hecha = {"id": i, "hora": self._inicio, "leida": self._ha_leido}
+        self.estado.actividad = [*self.estado.actividad, hecha][-ACTIVIDAD:]
         self._publicar_indice()  # hasta aquí la app sigue viendo la versión anterior
         self._guardar_estado()
         if anterior:

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { corregir, vigente, type Elemento, type Recuadro, type Trazo } from "../src/datos";
 import { dudoso } from "../src/formula";
-import { juntar, marcoInicial, repartir, separar } from "../src/separar";
+import { juntar, marcoInicial, releer, repartir, separar } from "../src/separar";
 
 const trazo = (...puntos: [number, number][]): Trazo => ({ puntos, color: "#000000", grosor: 37 });
 const letra = (x: number, y = 1000) => trazo([x, y], [x + 100, y + 200]);
@@ -60,4 +60,26 @@ describe("sin escribir el texto", () => {
   test("escribirlo a mano antes de que se lea quita la petición", () => {
     expect(corregir(texto, "frase", "hola").leer).toBeUndefined();
   });
+});
+
+test("volver a leer pide la tinta entera y lo leído ocupa su sitio", () => {
+  const malo: Elemento = { ...e, revisado: true, antes: "q" };
+  const pedido = releer(malo);
+  expect([pedido.texto, pedido.revisado, pedido.antes, pedido.trazos, dudoso(pedido)]).toEqual(["", false, undefined, e.trazos, false]);
+  const cuadro = (x: Elemento): Recuadro => ({ nombre: "P1", renglones: [{ apartado: "", elementos: [x] }] });
+  const c = { formato: 1 as const, recuadros: { h: cuadro(pedido) } };
+  const leido: Elemento = { ...e, texto: "\\cancel{ab}", confianza: 1, otra: "" };
+  expect(vigente("h", cuadro(e), c, {}).renglones[0]!.elementos[0]!.leer).toBe(pedido.leer);
+  const [sale] = vigente("h", cuadro(e), c, { [pedido.leer!]: cuadro(leido) }).renglones[0]!.elementos;
+  expect([sale!.texto, sale!.leer, sale!.separado]).toEqual(["\\cancel{ab}", undefined, undefined]);
+});
+
+test("en un recuadro corregido, lo tachado sigue a la lectura que sí ve el tachado", () => {
+  const cuadro = (x: Elemento): Recuadro => ({ nombre: "P1", renglones: [{ apartado: "", elementos: [x] }] });
+  const nuevo: Elemento = { ...e, texto: "\\cancel{ab}", confianza: 0.8 };
+  for (const viejo of [{ ...e, confianza: 1 }, { ...e, tipo: "dibujo" as const, texto: "", confianza: 1 }]) {
+    const ver = (x: Elemento) => vigente("h", cuadro(nuevo), { formato: 1, recuadros: { h: cuadro(x) } }).renglones[0]!.elementos[0]!.texto;
+    expect(ver(viejo)).toBe(nuevo.texto);
+    expect(ver({ ...viejo, revisado: true })).toBe(viejo.texto);
+  }
 });

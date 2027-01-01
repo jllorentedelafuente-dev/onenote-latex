@@ -56,6 +56,12 @@ export function separar(e: Elemento, marco: Recorte | null, texto: string | null
   return d[eje] + d[eje + 2]! < t[eje] + t[eje + 2]! ? [dibujo, escrito] : [escrito, dibujo];
 }
 
+/** Pide que la próxima sincronización lea otra vez esta tinta, diga lo que diga la lectura de ahora. */
+export function releer(e: Elemento): Elemento {
+  const { antes: _, ...resto } = e;
+  return { ...resto, tipo: "formula", texto: "", otra: "", confianza: 0, revisado: false, recorte: null, leer: crypto.randomUUID(), original: e.original ?? e };
+}
+
 /** Deshace la separación: vuelve a ser la expresión que era, con el texto que se haya escrito a mano. */
 export function juntar(elementos: Elemento[], separado: string): Elemento[] {
   const partes = elementos.filter((e) => e.separado === separado);

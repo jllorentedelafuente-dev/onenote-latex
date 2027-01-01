@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from onenote_latex.contenido import separar_nombre
 from onenote_latex.documento import Bloque, Elemento, Renglon, formula_valida, frase_valida, generar
 from onenote_latex.lector_claude import DIBUJO, FORMULA, FRASE, Leida, Texto
@@ -176,3 +178,19 @@ def test_un_renglon_tachado_que_no_se_leyo_bien_se_lee_otra_vez():
         assert bloques[0].renglones[0].elementos[0].texto == buena
         convertir([*letras, raya], lector(vistos=vistos), guardadas)
         assert vistos == [1]
+
+
+def test_lo_tachado_se_vuelve_a_leer_tambien_en_un_recuadro_corregido():
+    letras, raya = letras_y_raya()
+    otra = equis(0, 3000)
+    for mala, tipo in ((None, FORMULA), ("x=1", FORMULA)):
+        _, guardadas = convertir([*letras, raya, *otra], lector(mala, "y", tipo=tipo))
+        [(huella, b)] = guardadas.items()
+        filas = list(b.renglones)
+        filas[1] = Renglon((replace(filas[1].elementos[0], texto="z=7", revisado=True),))
+        corregida = {huella: replace(b, renglones=tuple(filas))}
+        bloques, ahora = convertir(
+            [*letras, raya, *otra], lector(r"\cancel{x=1}"), guardadas, corregidas=corregida
+        )
+        assert [r.elementos[0].texto for r in bloques[0].renglones] == [r"\cancel{x=1}", "z=7"]
+        convertir([*letras, raya, *otra], lector(), ahora, corregidas=corregida)  # ya no se lee más

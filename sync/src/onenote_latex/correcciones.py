@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 from .documento import Bloque, Elemento
 from .recuadros import forma
+from .tachones import tacha_mucho
 from .tinta import Trazo
 from .transcripcion import bloque
 
@@ -73,22 +74,35 @@ def completar(corregidas: Mapping[str, Bloque], partes: Mapping[str, Bloque]) ->
 
 def sin_leer(b: Bloque) -> list[Elemento]:
     """Las expresiones que ninguna lectura entendió: se copian a mano hasta que alguna lo consiga."""
-    return [e for r in b.renglones for e in r.elementos if _vacio(e) and e.trazos]
+    return [e for r in b.renglones for e in r.elementos if _pendiente(e)]
 
 
-def _vacio(e: Elemento) -> bool:
-    return e.tipo != "dibujo" and not e.texto and not e.revisado and not e.leer
+def _pendiente(e: Elemento) -> bool:
+    if e.revisado or e.leer or not e.trazos:
+        return False
+    return (e.tipo != "dibujo" and not e.texto) or tachado_sin_leer(e)
+
+
+def tachado_sin_leer(e: Elemento) -> bool:
+    """Si tiene tachada una parte larga y la lectura no lo refleja."""
+    return not e.revisado and "cancel" not in e.texto and tacha_mucho([t.puntos for t in e.trazos])
 
 
 def rellenar(b: Bloque, leidas: Mapping[str, Bloque]) -> Bloque:
     """Pone en su sitio lo que por fin se ha leído. `leidas` va por la forma de la tinta."""
 
     def leido(e: Elemento) -> tuple[Elemento, ...]:
-        nueva = leidas.get(forma(e.trazos)) if _vacio(e) and e.trazos else None
-        return tuple(x for r in nueva.renglones for x in r.elementos) if nueva else (e,)
+        nueva = leidas.get(forma(e.trazos)) if _pendiente(e) else None
+        nuevos = tuple(x for r in nueva.renglones for x in r.elementos) if nueva else ()
+        # lo que ya tenía algo leído solo se cambia por una lectura que sí vea el tachado
+        return nuevos if nuevos and (not e.texto or _tachados(nuevos)) else (e,)
 
     filas = (replace(r, elementos=tuple(x for e in r.elementos for x in leido(e))) for r in b.renglones)
     return replace(b, renglones=tuple(filas))
+
+
+def _tachados(leidos: Iterable[Elemento]) -> bool:
+    return any("cancel" in x.texto for x in leidos)
 
 
 def actualizar(corregida: Bloque, leida: Bloque) -> Bloque:
@@ -99,11 +113,15 @@ def actualizar(corregida: Bloque, leida: Bloque) -> Bloque:
     leidos = [e for r in leida.renglones for e in r.elementos if e.trazos]
 
     def al_dia(e: Elemento) -> tuple[Elemento, ...]:
-        if e.revisado or e.leer or not e.trazos or (e.texto and e.confianza >= SEGURA):
+        if e.revisado or e.leer or not e.trazos:
             return (e,)
         suyos = set(e.trazos)
         nuevos = tuple(x for x in leidos if suyos.issuperset(x.trazos))
         if not nuevos or {t for x in nuevos for t in x.trazos} != suyos:
+            return (e,)
+        if _tachados(nuevos) and "cancel" not in e.texto:
+            return nuevos
+        if e.texto and e.confianza >= SEGURA:
             return (e,)
         clara = all(x.confianza >= SEGURA and (x.texto or x.tipo == "dibujo") for x in nuevos)
         return nuevos if clara or (not e.texto and any(x.texto for x in nuevos)) else (e,)

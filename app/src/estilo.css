@@ -309,6 +309,14 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 dialog footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 14px; }
+.actividad h3 { margin: 18px 0 4px; font-size: 1rem; }
+.actividad p { margin: 4px 0; color: var(--suave); }
+.actividad p::first-letter, .actividad summary::first-letter { text-transform: uppercase; }
+.actividad ul { margin: 0; padding: 0; list-style: none; }
+.actividad li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--linea); }
+.actividad li span { overflow-wrap: anywhere; }
+.actividad small { flex: none; color: var(--suave); }
+.actividad summary { min-height: 44px; display: list-item; padding: 10px 0; cursor: pointer; }
 dialog dl { margin: 14px 0; }
 dialog dl div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--linea); }
 dt { color: var(--suave); }

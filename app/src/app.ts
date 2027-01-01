@@ -2,6 +2,7 @@ import { Copias, CuadernoNoValido, deJson, FalloDeMicrosoft, Muestra, OneDrive, 
 import { avisos, hace } from "./avisos";
 import { APLICACION } from "./configuracion";
 import {
+  actividad,
   arbol,
   buscar,
   correccionPendiente,
@@ -634,6 +635,34 @@ class Biblioteca {
     return plegado;
   }
 
+  /** Qué páginas se han hecho en las últimas sincronizaciones y cuáles van después. */
+  private verActividad(ahora: number): HTMLElement {
+    const { pasadas, espera } = actividad(this.paginas, this.estado, this.versiones);
+    const lote = this.estado?.lote || espera.length;
+    const titulo = (p: Pagina) => p.titulo || "Sin título";
+    const lista = (paginas: Pagina[], nota: (k: number) => string = () => "") =>
+      h("ul", {}, ...paginas.map((p, k) => h("li", {}, h("span", {}, titulo(p)), nota(k) && h("small", {}, nota(k)))));
+    const plegada = (resumen: string, paginas: Pagina[], nota?: (k: number) => string) =>
+      h("details", {}, h("summary", {}, resumen), lista(paginas, nota));
+    const [ultima, ...otras] = pasadas;
+    const como = (hechas: { leida: boolean }[]) => (k: number) => (hechas[k]!.leida ? "Leída" : "Rehecha sin leer");
+    return h(
+      "section",
+      { class: "actividad" },
+      h("h3", {}, "Lo último que se ha hecho"),
+      ultima
+        ? h("div", {}, h("p", {}, `${hace(ultima.hora, ahora)}:`), lista(ultima.hechas.map((x) => x.pagina), como(ultima.hechas)))
+        : h("p", {}, "Aquí saldrán las páginas de cada sincronización."),
+      ...otras.slice(0, 5).map((x) => {
+        const n = x.hechas.length;
+        return plegada(`${hace(x.hora, ahora)}: ${n} ${n === 1 ? "página" : "páginas"}`, x.hechas.map((y) => y.pagina), como(x.hechas));
+      }),
+      h("h3", {}, "En la próxima sincronización"),
+      espera.length ? lista(espera.slice(0, lote)) : h("p", {}, "No hay ninguna esperando."),
+      espera.length > lote && plegada(`Después: ${espera.length - lote} más`, espera.slice(lote)),
+    );
+  }
+
   private verEstado(): void {
     const e = this.estado;
     const ahora = Date.now() / 1000;
@@ -672,6 +701,7 @@ class Biblioteca {
       h("header", {}, h("h2", {}, "Sincronización"), botonIcono("Cerrar", "cerrar", () => ventana.close())),
       h("p", {}, "Tus páginas se revisan solas cada media hora. A partir del 80 % de un límite se deja de leer hasta que se renueva."),
       h("dl", {}, ...datos.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
+      this.verActividad(ahora),
       e?.lector?.anterior && volver,
       mensaje,
       this.goodnotes(),

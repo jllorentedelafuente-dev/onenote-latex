@@ -23,7 +23,7 @@ from .lector_claude import (
 )
 from .recuadros import dentro
 from .resaltado import resaltar, sobre_imagenes
-from .tachones import limpiar, tacha_mucho
+from .tachones import limpiar
 from .tecleado import Imagen, Objeto
 from .tinta import Trazo, caja_de
 
@@ -54,7 +54,8 @@ def convertir(
     conocidas, corregidas = conocidas or {}, corregidas or {}
     partes = {} if partes is None else partes
     if releer:
-        conocidas = {h: b for h, b in conocidas.items() if not _tachado_sin_leer(b)}
+        # en un recuadro corregido solo se vuelve a leer esa expresión: lo demás es del usuario
+        conocidas = {h: b for h, b in conocidas.items() if h in corregidas or not _tachado_sin_leer(b)}
     visibles, objetos = _dibujado_encima([t for t in trazos if t.visible], objetos, marcador)
     secciones = recuadros.separar(visibles, [o.punto for o in objetos])
     nuevas = [s for s in secciones if s.trazos and s.huella not in {**conocidas, **corregidas}]
@@ -65,7 +66,9 @@ def convertir(
     faltan = {k: e for k, e in sueltas.items() if k not in partes}
     trozos = [trocear([visibles[i] for i in s.trazos]) for s in nuevas]
     trozos += [trocear(e.trazos) for e in faltan.values()]
-    vacios = {h: correcciones.sin_leer(b) for h, b in conocidas.items() if h in presentes and releer}
+    corregidas = {h: correcciones.actualizar(b, conocidas.get(h, b)) for h, b in corregidas.items()}
+    vistas = [b for h, b in {**conocidas, **corregidas}.items() if h in presentes and releer]
+    vacios = dict(enumerate(map(correcciones.sin_leer, vistas)))
     vacios = {recuadros.forma(e.trazos): e for suyos in vacios.values() for e in suyos}
     trozos += [trocear(e.trazos) for e in vacios.values()]
     leidas = leer(trozos) if trozos else []
@@ -78,7 +81,10 @@ def convertir(
     relleno = {k: _montar_parte(filas) for k, filas in otra_vez}
     conocidas = {h: _reevaluar(correcciones.rellenar(b, relleno)) for h, b in conocidas.items()}
     corregidas = correcciones.completar(corregidas, partes)
-    corregidas = {h: correcciones.actualizar(b, conocidas.get(h, b)) for h, b in corregidas.items()}
+    corregidas = {
+        h: correcciones.actualizar(correcciones.rellenar(b, relleno), conocidas.get(h, b))
+        for h, b in corregidas.items()
+    }
     todas = {**corregidas, **conocidas, **recien}
     por_huella = {
         s.huella: _recolocar(todas[s.huella], [visibles[i] for i in s.trazos]) for s in secciones if s.trazos
@@ -106,11 +112,7 @@ def convertir(
 
 def _tachado_sin_leer(bloque: Bloque) -> bool:
     """Si tiene tachada una parte larga y la lectura no lo refleja: hay que leerlo otra vez."""
-    return any(
-        "cancel" not in e.texto and not e.revisado and tacha_mucho([t.puntos for t in e.trazos])
-        for r in bloque.renglones
-        for e in r.elementos
-    )
+    return any(correcciones.tachado_sin_leer(e) for r in bloque.renglones for e in r.elementos)
 
 
 def _reevaluar(bloque: Bloque) -> Bloque:
